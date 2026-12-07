@@ -42,6 +42,13 @@ if (process.env.AUTH_TOKEN_SECRET.length < 32) {
 if (process.env.ADMIN_UPLOAD_TOKEN.length < 24) {
   throw new Error("ADMIN_UPLOAD_TOKEN must contain at least 24 characters");
 }
+const patchManagerToken = process.env.PATCH_MANAGER_TOKEN || "";
+if (patchManagerToken && patchManagerToken.length < 24) {
+  throw new Error("PATCH_MANAGER_TOKEN must contain at least 24 characters");
+}
+if (patchManagerToken && patchManagerToken === process.env.ADMIN_UPLOAD_TOKEN) {
+  throw new Error("PATCH_MANAGER_TOKEN must be different from ADMIN_UPLOAD_TOKEN");
+}
 if (process.env.PROFILE_ENCRYPTION_KEY.length < 32) {
   throw new Error("PROFILE_ENCRYPTION_KEY must contain at least 32 characters");
 }
@@ -55,6 +62,7 @@ if (process.env.RAILWAY_PROJECT_ID && (!railwayVolumePath || dataDir !== railway
 const app = createApp({
   initialProfiles,
   adminToken: process.env.ADMIN_UPLOAD_TOKEN,
+  patchManagerToken,
   authTokenSecret: process.env.AUTH_TOKEN_SECRET,
   profileEncryptionKey: process.env.PROFILE_ENCRYPTION_KEY,
   dataDir,

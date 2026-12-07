@@ -21,7 +21,7 @@ Open `http://localhost:3000/admin` to add KeyAuth profiles and upload or remove 
 
 ## Railway
 
-Create one Railway service from this directory and attach a persistent Volume mounted at `/data`. Configure `DATA_DIR=/data`, `ADMIN_UPLOAD_TOKEN` (at least 24 characters), `AUTH_TOKEN_SECRET` (at least 32 random characters) and `PROFILE_ENCRYPTION_KEY` (at least 32 random characters, distinct from the other tokens). Railway supplies `PORT`.
+Create one Railway service from this directory and attach a persistent Volume mounted at `/data` in the Railway dashboard; `railway.toml` does not create volumes. The Free plan allows one volume of up to 0.5 GB per project. Set `DATA_DIR=/data`, `ADMIN_UPLOAD_TOKEN` (at least 24 characters), `PATCH_MANAGER_TOKEN` (optional, at least 24 characters and different from the admin token), `AUTH_TOKEN_SECRET` (at least 32 random characters) and `PROFILE_ENCRYPTION_KEY` (at least 32 random characters, distinct from the other tokens). Give `PATCH_MANAGER_TOKEN` to patch maintainers; it cannot access KeyAuth profiles. On Railway, startup now fails if a volume is not attached or `DATA_DIR` does not match `RAILWAY_VOLUME_MOUNT_PATH`. A new volume starts empty: back up and migrate any still-available `./data` contents before switching paths. Railway supplies `PORT`.
 
 Generate the HTTPS domain and set the public `WQ_AUTH_API_URL` repository variable in both IPA repositories. The workflows ask for `auth_profile_id` when run; enter the profile ID created in the admin page, such as `dm` or `dariel`.
 
@@ -34,11 +34,12 @@ On first startup, complete legacy KeyAuth environment triplets can be migrated i
 - `POST /api/v1/auth/validate` with `{ "profileId": "dm", "license": "...", "hwid": "..." }` validates through that profile's KeyAuth app and returns a short-lived bearer token.
 - `GET /api/v1/packages` lists available packages; requires that bearer token.
 - `GET /api/v1/packages/:id/download` downloads one package; requires that bearer token.
-- `GET /api/v1/admin/profiles` lists profile IDs and non-secret metadata; requires the admin token.
+- `GET /api/v1/admin/session` identifies the authenticated admin role; requires either admin token.
+- `GET /api/v1/admin/profiles` lists profile IDs and non-secret metadata; requires the full admin token.
 - `PUT /api/v1/admin/profiles/:id` creates or updates an encrypted KeyAuth profile; requires the admin token. On update, an empty secret keeps the existing one.
 - `DELETE /api/v1/admin/profiles/:id` removes a KeyAuth profile; requires the admin token.
-- `POST /api/v1/admin/packages` uploads one `.dm` or `.3105` multipart field named `file`; requires the administrator bearer token. Optional `name` controls its display name.
-- `DELETE /api/v1/admin/packages/:id` removes a package; requires the administrator bearer token.
+- `POST /api/v1/admin/packages` uploads one `.dm` or `.3105` multipart field named `file`; requires either admin token. Optional `name` controls its display name.
+- `DELETE /api/v1/admin/packages/:id` removes a package; requires either admin token.
 - `/admin` is the upload page. The admin token is only held in the page memory and sent over HTTPS.
 
 The access token expires after 15 minutes. KeyAuth secrets are only used by the API process and are never included in the API response.

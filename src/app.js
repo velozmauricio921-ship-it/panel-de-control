@@ -112,6 +112,7 @@ function decryptProfiles(serialized, encryptionKey) {
 export function createApp({
   initialProfiles = {},
   adminToken,
+  patchManagerToken,
   authTokenSecret,
   profileEncryptionKey,
   dataDir,
@@ -273,9 +274,23 @@ export function createApp({
     next();
   }
 
-  function requireAdmin(request, response, next) {
+  function getAdminRole(request) {
     const token = request.get("authorization")?.match(/^Bearer (.+)$/i)?.[1];
-    if (!token || !constantTimeEqual(token, adminToken)) return response.status(401).json({ error: "No autorizado." });
+    if (!token) return null;
+    if (constantTimeEqual(token, adminToken)) return "owner";
+    if (patchManagerToken && constantTimeEqual(token, patchManagerToken)) return "patch-manager";
+    return null;
+  }
+
+  function requirePackageManager(request, response, next) {
+    if (!getAdminRole(request)) return response.status(401).json({ error: "No autorizado." });
+    next();
+  }
+
+  function requireAdmin(request, response, next) {
+    const role = getAdminRole(request);
+    if (!role) return response.status(401).json({ error: "No autorizado." });
+    if (role !== "owner") return response.status(403).json({ error: "Este token solo permite administrar paquetes." });
     next();
   }
 
@@ -323,7 +338,11 @@ export function createApp({
     }
   });
 
-  app.get("/api/v1/admin/packages", requireAdmin, async (_request, response, next) => {
+  app.get("/api/v1/admin/session", requirePackageManager, (request, response) => {
+    response.json({ role: getAdminRole(request) });
+  });
+
+  app.get("/api/v1/admin/packages", requirePackageManager, async (_request, response, next) => {
     try {
       response.json({ packages: await getPackages() });
     } catch (error) {
@@ -392,7 +411,7 @@ export function createApp({
     }
   });
 
-  app.post("/api/v1/admin/packages", requireAdmin, upload.single("file"), async (request, response, next) => {
+  app.post("/api/v1/admin/packages", requirePackageManager, upload.single("file"), async (request, response, next) => {
     if (!request.file) return response.status(400).json({ error: "Selecciona un archivo .dm o .3105." });
     const id = crypto.randomUUID();
     const extension = path.extname(request.file.originalname).toLowerCase();
@@ -411,7 +430,7 @@ export function createApp({
     }
   });
 
-  app.delete("/api/v1/admin/packages/:id", requireAdmin, async (request, response, next) => {
+  app.delete("/api/v1/admin/packages/:id", requirePackageManager, async (request, response, next) => {
     if (!PACKAGE_ID_PATTERN.test(request.params.id)) return response.status(404).json({ error: "Archivo no encontrado." });
     try {
       const metadataPath = path.join(packagesDir, `${request.params.id}.json`);

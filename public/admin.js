@@ -8,7 +8,9 @@ const profileIdField = document.querySelector("#profile-id");
 const profileSecretField = document.querySelector("#keyauth-secret");
 const profileSecretHint = document.querySelector("#profile-secret-hint");
 const cancelProfileEdit = document.querySelector("#cancel-profile-edit");
+const profileSection = document.querySelector("#profile-management");
 let editingProfileId = null;
+let currentRole = null;
 
 function setStatus(message, bad = false) {
   statusLine.textContent = message;
@@ -139,6 +141,22 @@ async function loadProfiles() {
   }
 }
 
+async function loadAdminData() {
+  const response = await fetch("/api/v1/admin/session", { headers: headers() });
+  const result = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(result.error || "Token de acceso inválido.");
+  if (result.role !== "owner" && result.role !== "patch-manager") throw new Error("Rol de acceso no reconocido.");
+  currentRole = result.role;
+  profileSection.hidden = currentRole !== "owner";
+  if (currentRole !== "owner") {
+    profileList.replaceChildren();
+    resetProfileForm();
+  }
+  const requests = [loadPackages()];
+  if (currentRole === "owner") requests.push(loadProfiles());
+  await Promise.all(requests);
+}
+
 function resetProfileForm() {
   editingProfileId = null;
   profileForm.reset();
@@ -150,8 +168,8 @@ function resetProfileForm() {
 
 document.querySelector("#connect").addEventListener("click", async () => {
   try {
-    await Promise.all([loadProfiles(), loadPackages()]);
-    setStatus("Conectado.");
+    await loadAdminData();
+    setStatus(currentRole === "owner" ? "Conectado como propietario." : "Conectado: acceso a paquetes.");
   } catch (error) {
     setStatus(error.message, true);
   }
@@ -159,7 +177,7 @@ document.querySelector("#connect").addEventListener("click", async () => {
 
 document.querySelector("#refresh").addEventListener("click", async () => {
   try {
-    await Promise.all([loadProfiles(), loadPackages()]);
+    await loadAdminData();
     setStatus("Lista actualizada.");
   } catch (error) {
     setStatus(error.message, true);

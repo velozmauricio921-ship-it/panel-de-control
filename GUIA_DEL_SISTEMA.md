@@ -27,13 +27,18 @@ La pagina de administracion es `/admin`. La API y la pagina se sirven desde el m
 
 ## Configuracion de Railway
 
-Despliega el contenido de `servidor para dm` como un servicio Node.js 20 o posterior. Adjunta un volumen persistente con ruta de montaje `/data` y establece `DATA_DIR=/data`. Railway provee `PORT`; el servicio escucha en `0.0.0.0` y su health check es `/health`.
+Despliega el contenido de `servidor para dm` como un servicio Node.js 20 o posterior. En el plan Free, Railway permite un volumen persistente de hasta 0.5 GB por proyecto y $5 mensuales de credito de uso; el servicio puede dormir cuando esta inactivo y los recursos consumidos usan ese credito. El almacenamiento se cobra por uso, asi que el total depende tambien del consumo del servidor. Comprueba que 0.5 GB basten para todos los parches: el limite de subida de 512 MB no significa que quepa un archivo de ese tamano junto con los demas datos.
+
+Crea y adjunta el volumen desde la configuracion del servicio Railway (Volumes); `railway.toml` no crea ese recurso. Usa `/data` como ruta de montaje y configura `DATA_DIR=/data` en las variables del servicio. Railway expone `RAILWAY_VOLUME_MOUNT_PATH`; el servidor se negara a arrancar en Railway si no hay un volumen adjunto o `DATA_DIR` no coincide con su ruta, para evitar guardar silenciosamente en el disco efimero.
+
+Un volumen nuevo esta vacio. Cambiar `DATA_DIR` de `./data` a `/data` no copia los archivos existentes. Antes de cambiarlo, respalda y migra los datos que aun esten disponibles; si ya desaparecieron en un despliegue anterior y no hay copia, el volumen no puede recuperarlos. Railway provee `PORT`; el servicio escucha en `0.0.0.0` y su health check es `/health`.
 
 Configura estas variables privadas del servicio:
 
 | Variable | Uso |
 | --- | --- |
-| `ADMIN_UPLOAD_TOKEN` | Protege la pagina y las operaciones de administracion. Minimo 24 caracteres. |
+| `ADMIN_UPLOAD_TOKEN` | Token privado del propietario; permite administrar perfiles y paquetes. Minimo 24 caracteres. |
+| `PATCH_MANAGER_TOKEN` | Opcional. Token distinto, minimo 24 caracteres; permite administrar paquetes, pero no ver ni modificar perfiles. Compartelo con quien subira patches. |
 | `AUTH_TOKEN_SECRET` | Firma los tokens de sesion de la API. Minimo 32 caracteres. Debe ser distinto del token admin. |
 | `PROFILE_ENCRYPTION_KEY` | Cifra el almacen de perfiles KeyAuth. Minimo 32 caracteres, aleatorio y distinto de las otras claves. |
 | `DATA_DIR` | `/data`, que debe coincidir con el punto de montaje del volumen. |
@@ -50,7 +55,7 @@ Tras el despliegue, comprueba en `/admin` que los perfiles aparezcan y que una v
 
 ## Administrar perfiles
 
-Abre `https://<dominio-railway>/admin`, escribe el valor de `ADMIN_UPLOAD_TOKEN` y pulsa **Conectar**. El token admin no es ninguno de los secretos de KeyAuth.
+Abre `https://<dominio-railway>/admin` y escribe un token de acceso. Usa `ADMIN_UPLOAD_TOKEN` para administrar todo. Para que otra persona solo gestione patches, crea un `PATCH_MANAGER_TOKEN` distinto, de al menos 24 caracteres, y comparte unicamente ese valor. Con ese token el panel oculta **Perfiles de KeyAuth**, y la API deniega sus rutas aunque se intenten llamar manualmente. El token de paquetes permite listar, subir y eliminar archivos. Nunca compartas `ADMIN_UPLOAD_TOKEN` ni secretos de KeyAuth.
 
 En **Perfiles de KeyAuth**, agrega:
 

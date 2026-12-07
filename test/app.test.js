@@ -10,6 +10,7 @@ let baseURL;
 let dataDir;
 let keyAuthCalls;
 const adminToken = "test-admin-token-with-sufficient-length";
+const patchManagerToken = "test-patch-manager-token-with-sufficient-length";
 const authTokenSecret = "test-auth-token-secret-at-least-thirty-two-characters";
 const deviceID = "device-test";
 const authProfiles = {
@@ -24,6 +25,7 @@ before(async () => {
     initialProfiles: authProfiles,
     profileEncryptionKey: "test-profile-encryption-key-with-at-least-thirty-two-characters",
     adminToken,
+    patchManagerToken,
     authTokenSecret,
     dataDir,
     fetchImpl: async (url, options) => {
@@ -51,6 +53,36 @@ test("health is available without credentials", async () => {
   const response = await fetch(`${baseURL}/health`);
   assert.equal(response.status, 200);
   assert.deepEqual(await response.json(), { ok: true });
+});
+
+test("patch manager can manage patches but cannot view or change profiles", async () => {
+  const ownerSession = await fetch(`${baseURL}/api/v1/admin/session`, {
+    headers: { authorization: `Bearer ${adminToken}` },
+  });
+  assert.deepEqual(await ownerSession.json(), { role: "owner" });
+
+  const limitedSession = await fetch(`${baseURL}/api/v1/admin/session`, {
+    headers: { authorization: `Bearer ${patchManagerToken}` },
+  });
+  assert.deepEqual(await limitedSession.json(), { role: "patch-manager" });
+
+  const packageList = await fetch(`${baseURL}/api/v1/admin/packages`, {
+    headers: { authorization: `Bearer ${patchManagerToken}` },
+  });
+  assert.equal(packageList.status, 200);
+
+  const profiles = await fetch(`${baseURL}/api/v1/admin/profiles`, {
+    headers: { authorization: `Bearer ${patchManagerToken}` },
+  });
+  assert.equal(profiles.status, 403);
+  for (const method of ["PUT", "PATCH", "DELETE"]) {
+    const response = await fetch(`${baseURL}/api/v1/admin/profiles/dm`, {
+      method,
+      headers: { authorization: `Bearer ${patchManagerToken}`, "content-type": "application/json" },
+      body: method === "DELETE" ? undefined : JSON.stringify({ paused: true }),
+    });
+    assert.equal(response.status, 403);
+  }
 });
 
 test("each configured profile validates with its own KeyAuth credentials", async () => {
@@ -217,7 +249,7 @@ test("package list and downloads require a valid session", async () => {
   assert.deepEqual(await allowed.json(), { packages: [] });
 });
 
-test("only admin can upload and remove supported package files", async () => {
+test("patch manager can upload and remove supported package files", async () => {
   const form = new FormData();
   form.append("name", "Prueba segura");
   form.append("file", new Blob(["patch-data"]), "demo.dm");
@@ -229,7 +261,7 @@ test("only admin can upload and remove supported package files", async () => {
   uploadForm.append("file", new Blob(["patch-data"]), "demo.dm");
   const uploaded = await fetch(`${baseURL}/api/v1/admin/packages`, {
     method: "POST",
-    headers: { authorization: `Bearer ${adminToken}` },
+    headers: { authorization: `Bearer ${patchManagerToken}` },
     body: uploadForm,
   });
   assert.equal(uploaded.status, 201);
@@ -254,7 +286,7 @@ test("only admin can upload and remove supported package files", async () => {
 
   const deleted = await fetch(`${baseURL}/api/v1/admin/packages/${item.id}`, {
     method: "DELETE",
-    headers: { authorization: `Bearer ${adminToken}` },
+    headers: { authorization: `Bearer ${patchManagerToken}` },
   });
   assert.equal(deleted.status, 204);
 });

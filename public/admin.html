@@ -15,15 +15,15 @@
       <h1>Paquetes</h1>
     </header>
     <section aria-labelledby="access-title">
-      <h2 id="access-title">Acceso de administrador</h2>
-      <label for="admin-token">Token</label>
+      <h2 id="access-title">Acceso de administración</h2>
+      <label for="admin-token">Token de acceso</label>
       <div class="access-row">
         <input id="admin-token" type="password" autocomplete="current-password">
         <button id="connect" type="button">Conectar</button>
       </div>
       <p id="status" role="status" aria-live="polite"></p>
     </section>
-    <section aria-labelledby="profiles-title">
+    <section id="profile-management" aria-labelledby="profiles-title" hidden>
       <h2 id="profiles-title">Perfiles de KeyAuth</h2>
       <form id="profile-form">
         <label for="profile-id">ID del perfil para el build</label>
