@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>BAIJ STORE | Paquetes</title>
+  <link rel="stylesheet" href="/admin.css">
+  <script src="/admin.js" defer></script>
+</head>
+<body>
+  <main>
+    <header>
+      <p class="eyebrow">BAIJ STORE / ADMINISTRACIÓN</p>
+      <h1>Paquetes</h1>
+    </header>
+    <section aria-labelledby="access-title">
+      <h2 id="access-title">Acceso de administrador</h2>
+      <label for="admin-token">Token</label>
+      <div class="access-row">
+        <input id="admin-token" type="password" autocomplete="current-password">
+        <button id="connect" type="button">Conectar</button>
+      </div>
+      <p id="status" role="status" aria-live="polite"></p>
+    </section>
+    <section aria-labelledby="upload-title">
+      <h2 id="upload-title">Subir archivo</h2>
+      <form id="upload-form">
+        <label for="package-name">Nombre visible</label>
+        <input id="package-name" name="name" maxlength="120" placeholder="Ej. Shader normal">
+        <label for="package-file">Archivo .3105 o .dm</label>
+        <input id="package-file" name="file" type="file" accept=".3105,.dm" required>
+        <button type="submit">Subir paquete</button>
+      </form>
+    </section>
+    <section aria-labelledby="list-title">
+      <div class="section-heading">
+        <h2 id="list-title">Archivos publicados</h2>
+        <button id="refresh" class="quiet" type="button" aria-label="Actualizar lista" title="Actualizar">↻</button>
+      </div>
+      <ul id="packages" aria-live="polite"></ul>
+    </section>
+  </main>
+</body>
+</html>
