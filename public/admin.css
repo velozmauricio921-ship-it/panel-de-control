@@ -43,6 +43,10 @@ ul { padding: 0; margin: 14px 0 0; list-style: none; }
 li { display: flex; justify-content: space-between; align-items: center; gap: 16px; padding: 14px 0; border-top: 1px solid var(--line); }
 li div { min-width: 0; display: grid; gap: 4px; }
 li span { color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
+.profile-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+.profile-actions .quiet { width: auto; padding: 0 12px; font-size: 14px; }
+.profile-status { color: var(--green); }
+.profile-status.paused { color: var(--red); }
 .remove { color: var(--red); background: transparent; border: 1px solid #e6c6c2; white-space: nowrap; }
 .empty { color: var(--muted); }
 

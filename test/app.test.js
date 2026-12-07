@@ -27,11 +27,14 @@ before(async () => {
     authTokenSecret,
     dataDir,
     fetchImpl: async (url, options) => {
+      const body = new URLSearchParams(options.body);
       keyAuthCalls.push({ url: String(url), body: options.body.toString() });
-      const init = new URLSearchParams(options.body).get("type") === "init";
+      const init = body.get("type") === "init";
       return Response.json(init
-        ? { success: true, sessionid: `session-${new URLSearchParams(options.body).get("name")}` }
-        : { success: true, status: "valid", expiry: "2099-12-31", hwid: deviceID });
+        ? { success: true, sessionid: `session-${body.get("name")}` }
+        : body.get("key") === "expired-license"
+          ? { success: false, status: "expired", message: "License expired" }
+          : { success: true, status: "valid", expiry: "2099-12-31", hwid: deviceID });
     },
   });
   server = app.listen(0, "127.0.0.1");
@@ -82,16 +85,31 @@ test("each configured profile validates with its own KeyAuth credentials", async
 });
 
 test("unknown authentication profiles are rejected", async () => {
+  const callsBefore = keyAuthCalls.length;
   const response = await fetch(`${baseURL}/api/v1/auth/validate`, {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ profileId: "unconfigured", license: "license-test", hwid: deviceID }),
   });
-  assert.equal(response.status, 400);
-  assert.equal(keyAuthCalls.length, 4);
+  assert.equal(response.status, 401);
+  assert.equal((await response.json()).status, "profile_unavailable");
+  assert.equal(keyAuthCalls.length, callsBefore);
+});
+
+test("expired licenses return a definitive unauthorized response", async () => {
+  const response = await fetch(`${baseURL}/api/v1/auth/validate`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ profileId: "dm", license: "expired-license", hwid: deviceID }),
+  });
+  const result = await response.json();
+  assert.equal(response.status, 401);
+  assert.equal(result.success, false);
+  assert.equal(result.status, "expired");
 });
 
 test("admin manages profiles while KeyAuth secrets remain encrypted and hidden", async () => {
+  keyAuthCalls = [];
   const denied = await fetch(`${baseURL}/api/v1/admin/profiles`);
   assert.equal(denied.status, 401);
 
@@ -125,16 +143,62 @@ test("admin manages profiles while KeyAuth secrets remain encrypted and hidden",
     body: JSON.stringify({ profileId: "gian", license: "license-gian", hwid: deviceID }),
   });
   assert.equal(validation.status, 200);
-  assert.equal(keyAuthCalls.length, 6);
-  assert.equal(new URLSearchParams(keyAuthCalls[4].body).get("secret"), newProfileSecret);
+  const validationBody = await validation.json();
+  assert.equal(keyAuthCalls.length, 2);
+  assert.equal(new URLSearchParams(keyAuthCalls[0].body).get("secret"), newProfileSecret);
+
+  const paused = await fetch(`${baseURL}/api/v1/admin/profiles/gian`, {
+    method: "PATCH",
+    headers: { authorization: `Bearer ${adminToken}`, "content-type": "application/json" },
+    body: JSON.stringify({ paused: true }),
+  });
+  assert.equal(paused.status, 200);
+  assert.deepEqual(await paused.json(), { profile: { id: "gian", paused: true } });
+  const pausedProfiles = await fetch(`${baseURL}/api/v1/admin/profiles`, {
+    headers: { authorization: `Bearer ${adminToken}` },
+  });
+  assert.equal((await pausedProfiles.json()).profiles.find((profile) => profile.id === "gian").paused, true);
+  const pausedLogin = await fetch(`${baseURL}/api/v1/auth/validate`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ profileId: "gian", license: "license-gian", hwid: deviceID }),
+  });
+  assert.equal(pausedLogin.status, 401);
+  assert.equal((await pausedLogin.json()).status, "profile_paused");
+  assert.equal(keyAuthCalls.length, 2);
+  const pausedToken = await fetch(`${baseURL}/api/v1/packages`, {
+    headers: { authorization: `Bearer ${validationBody.accessToken}`, "x-device-id": deviceID },
+  });
+  assert.equal(pausedToken.status, 401);
+
+  const reactivated = await fetch(`${baseURL}/api/v1/admin/profiles/gian`, {
+    method: "PATCH",
+    headers: { authorization: `Bearer ${adminToken}`, "content-type": "application/json" },
+    body: JSON.stringify({ paused: false }),
+  });
+  assert.equal(reactivated.status, 200);
+  const reactivatedLogin = await fetch(`${baseURL}/api/v1/auth/validate`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ profileId: "gian", license: "license-gian", hwid: deviceID }),
+  });
+  assert.equal(reactivatedLogin.status, 200);
+  assert.equal(new URLSearchParams(keyAuthCalls.at(-2).body).get("secret"), newProfileSecret);
 
   const removed = await fetch(`${baseURL}/api/v1/admin/profiles/gian`, {
     method: "DELETE",
     headers: { authorization: `Bearer ${adminToken}` },
   });
   assert.equal(removed.status, 204);
+  const removedProfileLogin = await fetch(`${baseURL}/api/v1/auth/validate`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ profileId: "gian", license: "license-gian", hwid: deviceID }),
+  });
+  assert.equal(removedProfileLogin.status, 401);
+  assert.equal((await removedProfileLogin.json()).status, "profile_unavailable");
   const invalidated = await fetch(`${baseURL}/api/v1/packages`, {
-    headers: { authorization: `Bearer ${(await validation.json()).accessToken}`, "x-device-id": deviceID },
+    headers: { authorization: `Bearer ${validationBody.accessToken}`, "x-device-id": deviceID },
   });
   assert.equal(invalidated.status, 401);
 });

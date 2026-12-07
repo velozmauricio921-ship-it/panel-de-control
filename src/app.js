@@ -47,7 +47,8 @@ function verifyAccessToken(token, secret, hwid, authProfiles) {
     const hwidHash = createHash("sha256").update(hwid).digest("hex");
     return Number.isInteger(payload.exp) && payload.exp > Math.floor(Date.now() / 1000) &&
       constantTimeEqual(payload.hwidHash, hwidHash) &&
-      typeof payload.profileId === "string" && Object.hasOwn(authProfiles, payload.profileId);
+      typeof payload.profileId === "string" && Object.hasOwn(authProfiles, payload.profileId) &&
+      authProfiles[payload.profileId].paused !== true;
   } catch {
     return false;
   }
@@ -72,7 +73,7 @@ function normalizeProfile(profile) {
   const ownerId = typeof profile.ownerId === "string" ? profile.ownerId.trim().slice(0, 200) : "";
   const secret = typeof profile.keyAuthSecret === "string" ? profile.keyAuthSecret : "";
   if (!label || !appName || !ownerId || !secret || secret.length > 4096) return null;
-  return { label, appName, ownerId, keyAuthSecret: secret };
+  return { label, appName, ownerId, keyAuthSecret: secret, paused: profile.paused === true };
 }
 
 function encryptProfiles(profiles, encryptionKey) {
@@ -179,8 +180,14 @@ export function createApp({
     const profile = Object.hasOwn(authProfiles, profileId) ? authProfiles[profileId] : null;
     const license = typeof request.body?.license === "string" ? request.body.license.trim() : "";
     const hwid = typeof request.body?.hwid === "string" ? request.body.hwid.trim() : "";
-    if (!profile) {
-      return response.status(400).json({ success: false, message: "Perfil de autenticación no válido." });
+    if (!profile || profile.paused) {
+      return response.status(401).json({
+        success: false,
+        status: profile?.paused ? "profile_paused" : "profile_unavailable",
+        message: profile?.paused
+          ? "Este perfil de autenticación está pausado. Inténtalo de nuevo cuando se reactive."
+          : "Este perfil de autenticación ya no está disponible. Inicia sesión de nuevo cuando se restaure.",
+      });
     }
     if (!license || license.length > 512 || !hwid || hwid.length > 128) {
       return response.status(400).json({ success: false, message: "Licencia o identificador de dispositivo inválido." });
@@ -327,7 +334,7 @@ export function createApp({
   app.get("/api/v1/admin/profiles", requireAdmin, (_request, response) => {
     response.json({
       profiles: Object.entries(authProfiles)
-        .map(([id, profile]) => ({ id, label: profile.label, appName: profile.appName, ownerId: profile.ownerId }))
+        .map(([id, profile]) => ({ id, label: profile.label, appName: profile.appName, ownerId: profile.ownerId, paused: profile.paused }))
         .sort((left, right) => left.label.localeCompare(right.label)),
     });
   });
@@ -342,6 +349,7 @@ export function createApp({
       appName: body.appName,
       ownerId: body.ownerId,
       keyAuthSecret: body.secret || previous?.keyAuthSecret,
+      paused: previous?.paused,
     });
     if (!candidate) return response.status(400).json({ error: "Completa nombre visible, App Name, Owner ID y secreto para crear un perfil." });
     const updated = { ...authProfiles, [profileId]: candidate };
@@ -351,6 +359,22 @@ export function createApp({
       return response.json({ profile: { id: profileId, label: candidate.label, appName: candidate.appName, ownerId: candidate.ownerId } });
     } catch {
       return response.status(500).json({ error: "No se pudo guardar el perfil cifrado." });
+    }
+  });
+
+  app.patch("/api/v1/admin/profiles/:id", requireAdmin, (request, response) => {
+    const profileId = request.params.id.toLowerCase();
+    if (!PROFILE_ID_PATTERN.test(profileId)) return response.status(400).json({ error: "El ID debe usar letras minúsculas, números, guion o guion bajo." });
+    const previous = authProfiles[profileId];
+    if (!previous) return response.status(404).json({ error: "Perfil no encontrado." });
+    if (typeof request.body?.paused !== "boolean") return response.status(400).json({ error: "Indica si el perfil debe quedar pausado." });
+    const updated = { ...authProfiles, [profileId]: { ...previous, paused: request.body.paused } };
+    try {
+      persistProfiles(updated);
+      authProfiles = updated;
+      return response.json({ profile: { id: profileId, paused: request.body.paused } });
+    } catch {
+      return response.status(500).json({ error: "No se pudo guardar el cambio cifrado." });
     }
   });
 

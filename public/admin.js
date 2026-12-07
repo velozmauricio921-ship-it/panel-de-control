@@ -68,11 +68,16 @@ async function loadProfiles() {
     const details = document.createElement("div");
     const label = document.createElement("strong");
     const meta = document.createElement("span");
+    const state = document.createElement("span");
     const actions = document.createElement("div");
     const edit = document.createElement("button");
+    const toggle = document.createElement("button");
     const remove = document.createElement("button");
     label.textContent = profile.label;
     meta.textContent = `${profile.id} · ${profile.appName}`;
+    state.className = profile.paused ? "profile-status paused" : "profile-status";
+    state.textContent = profile.paused ? "Pausado" : "Activo";
+    actions.className = "profile-actions";
     edit.type = "button";
     edit.className = "quiet";
     edit.textContent = "Editar";
@@ -89,6 +94,27 @@ async function loadProfiles() {
       cancelProfileEdit.hidden = false;
       profileIdField.focus();
     });
+    toggle.type = "button";
+    toggle.className = "quiet";
+    toggle.textContent = profile.paused ? "Reactivar" : "Pausar";
+    toggle.addEventListener("click", async () => {
+      const paused = !profile.paused;
+      const verb = paused ? "Pausar" : "Reactivar";
+      if (!window.confirm(`¿${verb} el perfil ${profile.label}? ${paused ? "Las apps perderán acceso, pero los datos del perfil se conservarán." : "Las apps podrán volver a autenticar."}`)) return;
+      try {
+        const response = await fetch(`/api/v1/admin/profiles/${encodeURIComponent(profile.id)}`, {
+          method: "PATCH",
+          headers: { ...headers(), "Content-Type": "application/json" },
+          body: JSON.stringify({ paused }),
+        });
+        const result = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(result.error || `No se pudo ${verb.toLowerCase()} el perfil.`);
+        setStatus(paused ? "Perfil pausado. Sus datos se conservaron." : "Perfil reactivado.");
+        await loadProfiles();
+      } catch (error) {
+        setStatus(error.message, true);
+      }
+    });
     remove.type = "button";
     remove.className = "remove";
     remove.textContent = "Eliminar";
@@ -100,8 +126,8 @@ async function loadProfiles() {
       setStatus("Perfil eliminado.");
       await loadProfiles();
     });
-    details.append(label, meta);
-    actions.append(edit, remove);
+    details.append(label, meta, state);
+    actions.append(edit, toggle, remove);
     row.append(details, actions);
     profileList.append(row);
   }

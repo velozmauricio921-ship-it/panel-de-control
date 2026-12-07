@@ -1,0 +1,121 @@
+# Guia general del sistema DM / Dariel y Railway
+
+## Objetivo
+
+Este sistema mantiene las credenciales de KeyAuth fuera de las IPA y permite administrar varias configuraciones KeyAuth desde una sola pagina. Las variantes DM, Dariel y futuras apps se autentican con perfiles separados, pero consultan el mismo catalogo de parches `.dm` y `.3105`.
+
+La pagina de administracion es `/admin`. La API y la pagina se sirven desde el mismo servicio Railway.
+
+## Componentes
+
+| Componente | Funcion |
+| --- | --- |
+| `servidor para dm` | API Node.js, pagina de administracion, perfiles KeyAuth cifrados y almacenamiento de parches. |
+| Proyecto DM (`dm-files--main(1)/dm-files--main`) | IPA BAIJ STORE. Su workflow permite elegir el perfil al compilar. |
+| Proyecto Dariel (`Filza-Dariel-...`) | IPA Dariel. Su workflow permite elegir el perfil al compilar. |
+| Railway Volume `/data` | Conserva los parches y el almacen cifrado de perfiles entre despliegues. |
+
+## Flujo de autenticacion
+
+1. Cada workflow compila una IPA con dos valores publicos: `WQ_AUTH_API_URL` y `WQ_AUTH_PROFILE_ID`.
+2. El perfil se selecciona al ejecutar manualmente `Build IPA` en GitHub Actions. Ejemplos: `dm` o `dariel`.
+3. La app envia el ID del perfil, la licencia y el identificador de dispositivo a `POST /api/v1/auth/validate` por HTTPS.
+4. Railway busca el perfil, descifra sus credenciales en memoria y valida la licencia con KeyAuth.
+5. Railway devuelve un token de sesion corto, ligado al perfil y al dispositivo. El token se guarda en el Keychain del dispositivo.
+
+`WQ_AUTH_API_URL` y `WQ_AUTH_PROFILE_ID` no son secretos. Las credenciales de KeyAuth nunca deben ir en `Info.plist`, el codigo fuente, los workflows o GitHub Actions.
+
+## Configuracion de Railway
+
+Despliega el contenido de `servidor para dm` como un servicio Node.js 20 o posterior. Adjunta un volumen persistente con ruta de montaje `/data` y establece `DATA_DIR=/data`. Railway provee `PORT`; el servicio escucha en `0.0.0.0` y su health check es `/health`.
+
+Configura estas variables privadas del servicio:
+
+| Variable | Uso |
+| --- | --- |
+| `ADMIN_UPLOAD_TOKEN` | Protege la pagina y las operaciones de administracion. Minimo 24 caracteres. |
+| `AUTH_TOKEN_SECRET` | Firma los tokens de sesion de la API. Minimo 32 caracteres. Debe ser distinto del token admin. |
+| `PROFILE_ENCRYPTION_KEY` | Cifra el almacen de perfiles KeyAuth. Minimo 32 caracteres, aleatorio y distinto de las otras claves. |
+| `DATA_DIR` | `/data`, que debe coincidir con el punto de montaje del volumen. |
+
+Genera una sola vez `PROFILE_ENCRYPTION_KEY`, guardala en un gestor de contrasenas y conserva una copia de seguridad. No la cambies ni la pierdas: el servidor no podra descifrar los perfiles existentes con otra clave. Si se restaura una copia del volumen, tambien se necesita la misma clave.
+
+El archivo `.env.example` solo es una plantilla con valores vacios. Nunca subas un `.env` real, `data/` ni `node_modules/` a GitHub.
+
+### Migracion de credenciales antiguas
+
+Si en el primer arranque el volumen aun no contiene `auth-profiles.enc`, el servidor puede importar tripletas completas de variables antiguas `KEYAUTH_APP_NAME`, `KEYAUTH_OWNER_ID`, `KEYAUTH_SECRET` como perfil `dm`, o variables `KEYAUTH_PROFILE_<ID>_APP_NAME`, `_OWNER_ID` y `_SECRET` como perfiles con esos IDs. Las cifra en el volumen.
+
+Tras el despliegue, comprueba en `/admin` que los perfiles aparezcan y que una validacion funcione. Solo entonces elimina las variables KeyAuth antiguas de Railway. Si el almacen cifrado ya existe, la pagina es la fuente de verdad; cambiar variables antiguas no modifica esos perfiles.
+
+## Administrar perfiles
+
+Abre `https://<dominio-railway>/admin`, escribe el valor de `ADMIN_UPLOAD_TOKEN` y pulsa **Conectar**. El token admin no es ninguno de los secretos de KeyAuth.
+
+En **Perfiles de KeyAuth**, agrega:
+
+- **ID del perfil:** corto y estable, solo letras minusculas, numeros, guion o guion bajo; por ejemplo `dm`, `dariel`, `gian`.
+- **Nombre visible:** etiqueta que aparece en el panel.
+- **App Name:** nombre exacto de la aplicacion en KeyAuth.
+- **Owner ID:** Owner ID de esa aplicacion.
+- **Secret:** secreto de esa aplicacion.
+
+El ID debe coincidir con el valor que se introduzca al lanzar el build de la IPA. Editar un perfil conserva el secreto anterior si se deja el campo de secreto vacio. La pagina nunca devuelve el secreto guardado. **Pausar** un perfil bloquea nuevas validaciones y rechaza inmediatamente los tokens existentes en las rutas de paquetes, pero conserva todos sus datos cifrados; **Reactivar** restaura el acceso con la configuracion existente. Eliminar un perfil borra sus datos y tambien bloquea validaciones y solicitudes de paquetes.
+
+Los datos se guardan en `auth-profiles.enc` con cifrado AES-256-GCM. Mantener el volumen y `PROFILE_ENCRYPTION_KEY` es necesario para conservarlos y descifrarlos.
+
+## Catalogo compartido de parches
+
+Los parches no se asignan a perfiles: DM, Dariel y los demas perfiles ven el mismo catalogo. Sube cada archivo una sola vez desde la seccion **Subir archivo** de `/admin`.
+
+- Formatos aceptados: `.dm` y `.3105`.
+- Tamano maximo actual: 512 MB.
+- `Nombre visible` es solo una etiqueta del panel.
+- La API calcula SHA-256; la app vuelve a comprobarlo antes de importar.
+- Archivos protegidos siguen pidiendo su contrasena al importarse.
+- La app descarga cada ID de paquete una vez y lo agrega a **Patches**. Descargar/importar no activa el parche: el usuario lo aplica desde la lista.
+- Borrar un paquete del servidor evita futuras descargas, pero no borra las copias ya importadas en los dispositivos. Para quitarlas, usa la lista **Patches** de cada dispositivo; desactivalas primero si estan aplicadas.
+
+## Generar las IPA
+
+En **cada repositorio** de GitHub, crea una variable de Actions llamada `WQ_AUTH_API_URL` con el dominio base de Railway, por ejemplo `https://mi-servicio.up.railway.app`. No incluyas `/admin` ni una barra final.
+
+Luego abre **Actions → Build IPA → Run workflow** y escribe en `auth_profile_id` el ID que creaste en el panel. Para DM usa `dm`; para Dariel usa `dariel`. Para una app futura, crea primero el perfil en el panel y usa ese ID al ejecutar el workflow correspondiente.
+
+Descarga el artefacto `WQFiles-ipa`, instala la IPA nueva y prueba el inicio de sesion con una licencia de ese perfil. Una IPA creada antes de esta integracion conserva su configuracion anterior; hay que reemplazarla por la nueva.
+
+## Vencimiento, eliminacion y cierre de sesion
+
+El servidor responde `401` cuando KeyAuth rechaza o vence una licencia, o cuando el perfil enviado ya no existe o esta pausado. Tambien rechaza tokens de perfiles eliminados o pausados en las rutas protegidas de paquetes. DM y Dariel interpretan el `401` como fallo definitivo, eliminan la sesion local y regresan a la pantalla de login.
+
+No hay notificacion push de revocacion. Una app abierta revalida cada dos minutos y al volver a primer plano; por tanto, el cambio visual al login puede tardar hasta dos minutos si la app permanece activa. Al iniciar, una licencia guardada debe validarse con el servidor antes de abrir la app. Una app suspendida comprobara al reactivarse. El servidor deja de aceptar sus tokens en cuanto el perfil se elimina.
+
+Reactivar un perfil pausado permite volver a autenticar sin volver a cargar sus credenciales. Restaurar un perfil eliminado permite autenticar de nuevo; el usuario puede necesitar escribir su licencia otra vez.
+
+## Pruebas y diagnostico
+
+Desde `servidor para dm`:
+
+```powershell
+npm install
+npm test
+```
+
+Para validar sintaxis JavaScript:
+
+```powershell
+node --check src/server.js
+node --check src/app.js
+node --check public/admin.js
+```
+
+En cada proyecto IPA, las comprobaciones estaticas son `python tests/browser_ui_regressions.py`. La compilacion completa de iOS requiere macOS/Xcode; el workflow de GitHub Actions usa `macos-latest`.
+
+- `Missing required environment variable: PROFILE_ENCRYPTION_KEY`: agrega la variable maestra en Railway.
+- `Could not decrypt KeyAuth profiles`: verifica que `PROFILE_ENCRYPTION_KEY` sea exactamente la original; no generes otra al editar perfiles.
+- `Missing KeyAuth profile`: crea ese ID en `/admin`, o revisa que el ID pasado a `auth_profile_id` coincida exactamente.
+- `401` despues de eliminar un perfil: es el comportamiento de revocacion esperado.
+- Perfil visible pero login falla: verifica App Name, Owner ID y Secret dentro del perfil, y que el ultimo deploy de Railway este activo.
+- IPA no sincroniza paquetes: confirma que se instalo una IPA nueva, que `WQ_AUTH_API_URL` apunta al dominio base correcto, que el perfil elegido existe y que el volumen sigue montado en `/data`.
+
+No compartas en chat ni en capturas valores de `ADMIN_UPLOAD_TOKEN`, `AUTH_TOKEN_SECRET`, `PROFILE_ENCRYPTION_KEY` o secretos de KeyAuth.

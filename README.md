@@ -2,6 +2,8 @@
 
 Railway-hosted API for server-side KeyAuth license validation and private `.dm` / `.3105` package distribution. The service stores package files on a Railway Volume; uploads are limited to the administrator token.
 
+For end-to-end setup, DM/Dariel build instructions, profile management, revocation behavior and troubleshooting, see [GUIA_DEL_SISTEMA.md](GUIA_DEL_SISTEMA.md).
+
 ## Local run
 
 Install Node.js 20 or newer, copy `.env.example` to `.env`, fill its variables, then run:
