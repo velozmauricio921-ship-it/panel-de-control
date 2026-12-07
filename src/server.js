@@ -46,12 +46,18 @@ if (process.env.PROFILE_ENCRYPTION_KEY.length < 32) {
   throw new Error("PROFILE_ENCRYPTION_KEY must contain at least 32 characters");
 }
 
+const dataDir = process.env.DATA_DIR || "./data";
+const railwayVolumePath = process.env.RAILWAY_VOLUME_MOUNT_PATH || "";
+if (process.env.RAILWAY_PROJECT_ID && (!railwayVolumePath || dataDir !== railwayVolumePath)) {
+  throw new Error("Railway persistent storage is required: attach a volume and set DATA_DIR to its mount path (for example, /data).");
+}
+
 const app = createApp({
   initialProfiles,
   adminToken: process.env.ADMIN_UPLOAD_TOKEN,
   authTokenSecret: process.env.AUTH_TOKEN_SECRET,
   profileEncryptionKey: process.env.PROFILE_ENCRYPTION_KEY,
-  dataDir: process.env.DATA_DIR || "./data",
+  dataDir,
 });
 
 const port = Number(process.env.PORT || 3000);
