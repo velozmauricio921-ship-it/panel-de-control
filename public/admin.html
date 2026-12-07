@@ -23,6 +23,27 @@
       </div>
       <p id="status" role="status" aria-live="polite"></p>
     </section>
+    <section aria-labelledby="profiles-title">
+      <h2 id="profiles-title">Perfiles de KeyAuth</h2>
+      <form id="profile-form">
+        <label for="profile-id">ID del perfil para el build</label>
+        <input id="profile-id" name="id" maxlength="40" pattern="[a-z0-9][a-z0-9_-]{0,39}" placeholder="dm" required>
+        <label for="profile-label">Nombre visible</label>
+        <input id="profile-label" name="label" maxlength="80" placeholder="DM" required>
+        <label for="keyauth-app-name">App Name de KeyAuth</label>
+        <input id="keyauth-app-name" name="appName" maxlength="120" required>
+        <label for="keyauth-owner-id">Owner ID de KeyAuth</label>
+        <input id="keyauth-owner-id" name="ownerId" maxlength="200" required>
+        <label for="keyauth-secret">Secret de KeyAuth</label>
+        <input id="keyauth-secret" name="secret" type="password" autocomplete="new-password" required>
+        <p id="profile-secret-hint" class="hint" hidden>Deja el secreto vacío para conservar el que ya está guardado.</p>
+        <div class="form-actions">
+          <button type="submit">Guardar perfil</button>
+          <button id="cancel-profile-edit" class="quiet" type="button" hidden>Cancelar edición</button>
+        </div>
+      </form>
+      <ul id="profiles" aria-live="polite"></ul>
+    </section>
     <section aria-labelledby="upload-title">
       <h2 id="upload-title">Subir archivo</h2>
       <form id="upload-form">

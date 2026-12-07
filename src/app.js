@@ -14,6 +14,7 @@ const KEYAUTH_URL = "https://keyauth.win/api/1.2/";
 const ACCESS_TOKEN_TTL_SECONDS = 15 * 60;
 const MAX_UPLOAD_BYTES = 512 * 1024 * 1024;
 const PACKAGE_ID_PATTERN = /^[0-9a-f-]{36}$/i;
+const PROFILE_ID_PATTERN = /^[a-z0-9][a-z0-9_-]{0,39}$/;
 const PUBLIC_DIR = fileURLToPath(new URL("../public", import.meta.url));
 
 function constantTimeEqual(left, right) {
@@ -34,7 +35,7 @@ function signAccessToken(payload, secret) {
   return `${body}.${signature}`;
 }
 
-function verifyAccessToken(token, secret, hwid) {
+function verifyAccessToken(token, secret, hwid, authProfiles) {
   if (typeof token !== "string") return false;
   if (typeof hwid !== "string" || !hwid.length || hwid.length > 128) return false;
   const [body, signature, extra] = token.split(".");
@@ -45,7 +46,8 @@ function verifyAccessToken(token, secret, hwid) {
     const payload = JSON.parse(Buffer.from(body, "base64url").toString("utf8"));
     const hwidHash = createHash("sha256").update(hwid).digest("hex");
     return Number.isInteger(payload.exp) && payload.exp > Math.floor(Date.now() / 1000) &&
-      constantTimeEqual(payload.hwidHash, hwidHash);
+      constantTimeEqual(payload.hwidHash, hwidHash) &&
+      typeof payload.profileId === "string" && Object.hasOwn(authProfiles, payload.profileId);
   } catch {
     return false;
   }
@@ -63,18 +65,73 @@ function safeDisplayName(value, fallback) {
   return name.slice(0, 120) || fallback;
 }
 
+function normalizeProfile(profile) {
+  if (!profile || typeof profile !== "object") return null;
+  const label = typeof profile.label === "string" ? profile.label.trim().slice(0, 80) : "";
+  const appName = typeof profile.appName === "string" ? profile.appName.trim().slice(0, 120) : "";
+  const ownerId = typeof profile.ownerId === "string" ? profile.ownerId.trim().slice(0, 200) : "";
+  const secret = typeof profile.keyAuthSecret === "string" ? profile.keyAuthSecret : "";
+  if (!label || !appName || !ownerId || !secret || secret.length > 4096) return null;
+  return { label, appName, ownerId, keyAuthSecret: secret };
+}
+
+function encryptProfiles(profiles, encryptionKey) {
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv("aes-256-gcm", encryptionKey, iv);
+  const plaintext = Buffer.from(JSON.stringify(profiles), "utf8");
+  const ciphertext = Buffer.concat([cipher.update(plaintext), cipher.final()]);
+  return JSON.stringify({
+    version: 1,
+    iv: iv.toString("base64"),
+    tag: cipher.getAuthTag().toString("base64"),
+    ciphertext: ciphertext.toString("base64"),
+  });
+}
+
+function decryptProfiles(serialized, encryptionKey) {
+  const envelope = JSON.parse(serialized);
+  if (envelope.version !== 1) throw new Error("Unsupported encrypted profile store version");
+  const decipher = crypto.createDecipheriv("aes-256-gcm", encryptionKey, Buffer.from(envelope.iv, "base64"));
+  decipher.setAuthTag(Buffer.from(envelope.tag, "base64"));
+  const plaintext = Buffer.concat([
+    decipher.update(Buffer.from(envelope.ciphertext, "base64")),
+    decipher.final(),
+  ]);
+  const parsed = JSON.parse(plaintext.toString("utf8"));
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error("Invalid encrypted profile store");
+  const profiles = {};
+  for (const [profileId, value] of Object.entries(parsed)) {
+    const profile = normalizeProfile(value);
+    if (!PROFILE_ID_PATTERN.test(profileId) || !profile) throw new Error("Invalid profile data in encrypted store");
+    profiles[profileId] = profile;
+  }
+  return profiles;
+}
+
 export function createApp({
-  appName,
-  ownerId,
-  keyAuthSecret,
+  initialProfiles = {},
   adminToken,
   authTokenSecret,
+  profileEncryptionKey,
   dataDir,
   fetchImpl = fetch,
 }) {
   const root = path.resolve(dataDir);
   const packagesDir = path.join(root, "packages");
   const uploadsDir = path.join(root, "uploads");
+  const profilesPath = path.join(root, "auth-profiles.enc");
+  if (typeof profileEncryptionKey !== "string" || profileEncryptionKey.length < 32) {
+    throw new Error("PROFILE_ENCRYPTION_KEY must contain at least 32 characters");
+  }
+  const encryptionKey = createHash("sha256").update(profileEncryptionKey, "utf8").digest();
+  let authProfiles;
+
+  function persistProfiles(profiles) {
+    const temporaryPath = `${profilesPath}.${crypto.randomUUID()}.tmp`;
+    fs.writeFileSync(temporaryPath, encryptProfiles(profiles, encryptionKey), { mode: 0o600 });
+    fs.renameSync(temporaryPath, profilesPath);
+  }
+
   const app = express();
   const upload = multer({
     dest: uploadsDir,
@@ -91,6 +148,21 @@ export function createApp({
 
   fs.mkdirSync(packagesDir, { recursive: true });
   fs.mkdirSync(uploadsDir, { recursive: true });
+  if (fs.existsSync(profilesPath)) {
+    try {
+      authProfiles = decryptProfiles(fs.readFileSync(profilesPath, "utf8"), encryptionKey);
+    } catch (error) {
+      throw new Error(`Could not decrypt KeyAuth profiles. Check PROFILE_ENCRYPTION_KEY: ${error.message}`);
+    }
+  } else {
+    authProfiles = {};
+    for (const [profileId, value] of Object.entries(initialProfiles)) {
+      const profile = normalizeProfile(value);
+      if (!PROFILE_ID_PATTERN.test(profileId) || !profile) throw new Error(`Invalid initial KeyAuth profile: ${profileId}`);
+      authProfiles[profileId] = profile;
+    }
+    persistProfiles(authProfiles);
+  }
 
   app.disable("x-powered-by");
   app.use(helmet());
@@ -103,8 +175,13 @@ export function createApp({
 
   const validateLimit = rateLimit({ windowMs: 60_000, limit: 12, standardHeaders: "draft-7", legacyHeaders: false });
   app.post("/api/v1/auth/validate", validateLimit, async (request, response) => {
+    const profileId = typeof request.body?.profileId === "string" ? request.body.profileId.trim().toLowerCase() : "";
+    const profile = Object.hasOwn(authProfiles, profileId) ? authProfiles[profileId] : null;
     const license = typeof request.body?.license === "string" ? request.body.license.trim() : "";
     const hwid = typeof request.body?.hwid === "string" ? request.body.hwid.trim() : "";
+    if (!profile) {
+      return response.status(400).json({ success: false, message: "Perfil de autenticación no válido." });
+    }
     if (!license || license.length > 512 || !hwid || hwid.length > 128) {
       return response.status(400).json({ success: false, message: "Licencia o identificador de dispositivo inválido." });
     }
@@ -114,7 +191,7 @@ export function createApp({
         method: "POST",
         redirect: "error",
         headers: { "content-type": "application/x-www-form-urlencoded", "user-agent": "KeyAuth" },
-        body: new URLSearchParams({ type: "init", name: appName, ownerid: ownerId, secret: keyAuthSecret, ver: "1.0" }),
+        body: new URLSearchParams({ type: "init", name: profile.appName, ownerid: profile.ownerId, secret: profile.keyAuthSecret, ver: "1.0" }),
         signal: AbortSignal.timeout(15_000),
       });
       const init = await initResponse.json();
@@ -127,7 +204,7 @@ export function createApp({
         redirect: "error",
         headers: { "content-type": "application/x-www-form-urlencoded", "user-agent": "KeyAuth" },
         body: new URLSearchParams({
-          type: "license", key: license, hwid, sessionid: init.sessionid, name: appName, ownerid: ownerId,
+          type: "license", key: license, hwid, sessionid: init.sessionid, name: profile.appName, ownerid: profile.ownerId,
         }),
         signal: AbortSignal.timeout(15_000),
       });
@@ -147,7 +224,11 @@ export function createApp({
       }
 
       const now = Math.floor(Date.now() / 1000);
-      const accessToken = signAccessToken({ exp: now + ACCESS_TOKEN_TTL_SECONDS, hwidHash: createHash("sha256").update(hwid).digest("hex") }, authTokenSecret);
+      const accessToken = signAccessToken({
+        exp: now + ACCESS_TOKEN_TTL_SECONDS,
+        profileId,
+        hwidHash: createHash("sha256").update(hwid).digest("hex"),
+      }, authTokenSecret);
       const expiryFields = ["expiry", "expires", "expires_at", "expiration", "expirationDate", "expiration_date", "expiresAt", "created", "created_at", "creation", "creation_date", "date", "used", "used_at", "lastlogin", "last_login"];
       const safeInfo = {};
       for (const field of expiryFields) {
@@ -179,7 +260,7 @@ export function createApp({
 
   function requireAccess(request, response, next) {
     const token = request.get("authorization")?.match(/^Bearer (.+)$/i)?.[1];
-    if (!verifyAccessToken(token, authTokenSecret, request.get("x-device-id"))) {
+    if (!verifyAccessToken(token, authTokenSecret, request.get("x-device-id"), authProfiles)) {
       return response.status(401).json({ error: "Sesión no válida o vencida." });
     }
     next();
@@ -240,6 +321,50 @@ export function createApp({
       response.json({ packages: await getPackages() });
     } catch (error) {
       next(error);
+    }
+  });
+
+  app.get("/api/v1/admin/profiles", requireAdmin, (_request, response) => {
+    response.json({
+      profiles: Object.entries(authProfiles)
+        .map(([id, profile]) => ({ id, label: profile.label, appName: profile.appName, ownerId: profile.ownerId }))
+        .sort((left, right) => left.label.localeCompare(right.label)),
+    });
+  });
+
+  app.put("/api/v1/admin/profiles/:id", requireAdmin, (request, response) => {
+    const profileId = request.params.id.toLowerCase();
+    if (!PROFILE_ID_PATTERN.test(profileId)) return response.status(400).json({ error: "El ID debe usar letras minúsculas, números, guion o guion bajo." });
+    const previous = authProfiles[profileId];
+    const body = request.body && typeof request.body === "object" ? request.body : {};
+    const candidate = normalizeProfile({
+      label: body.label,
+      appName: body.appName,
+      ownerId: body.ownerId,
+      keyAuthSecret: body.secret || previous?.keyAuthSecret,
+    });
+    if (!candidate) return response.status(400).json({ error: "Completa nombre visible, App Name, Owner ID y secreto para crear un perfil." });
+    const updated = { ...authProfiles, [profileId]: candidate };
+    try {
+      persistProfiles(updated);
+      authProfiles = updated;
+      return response.json({ profile: { id: profileId, label: candidate.label, appName: candidate.appName, ownerId: candidate.ownerId } });
+    } catch {
+      return response.status(500).json({ error: "No se pudo guardar el perfil cifrado." });
+    }
+  });
+
+  app.delete("/api/v1/admin/profiles/:id", requireAdmin, (request, response) => {
+    const profileId = request.params.id.toLowerCase();
+    if (!Object.hasOwn(authProfiles, profileId)) return response.status(404).json({ error: "Perfil no encontrado." });
+    const updated = { ...authProfiles };
+    delete updated[profileId];
+    try {
+      persistProfiles(updated);
+      authProfiles = updated;
+      return response.status(204).end();
+    } catch {
+      return response.status(500).json({ error: "No se pudo guardar el cambio cifrado." });
     }
   });
 

@@ -8,35 +8,33 @@ Install Node.js 20 or newer, copy `.env.example` to `.env`, fill its variables, 
 
 ```powershell
 npm install
-$env:KEYAUTH_APP_NAME = "your-app-name"
-$env:KEYAUTH_OWNER_ID = "your-owner-id"
-$env:KEYAUTH_SECRET = "your-keyauth-secret"
 $env:ADMIN_UPLOAD_TOKEN = "a-long-private-admin-token"
 $env:AUTH_TOKEN_SECRET = "a-different-random-secret-at-least-32-characters"
+$env:PROFILE_ENCRYPTION_KEY = "a-third-independent-random-secret-at-least-32-characters"
 $env:DATA_DIR = "./data"
 npm start
 ```
 
-Open `http://localhost:3000/admin` to upload or remove packages. Keep the two server secrets private and never put them in the iOS app or Git.
+Open `http://localhost:3000/admin` to add KeyAuth profiles and upload or remove packages. Profiles are encrypted in `data/auth-profiles.enc`; keep `PROFILE_ENCRYPTION_KEY` backed up and private. Never put it or any KeyAuth secret in the iOS app or Git.
 
 ## Railway
 
-Create a Railway service from this `server` directory and attach a persistent Volume mounted at `/data`. Configure these service variables in Railway:
+Create one Railway service from this directory and attach a persistent Volume mounted at `/data`. Configure `DATA_DIR=/data`, `ADMIN_UPLOAD_TOKEN` (at least 24 characters), `AUTH_TOKEN_SECRET` (at least 32 random characters) and `PROFILE_ENCRYPTION_KEY` (at least 32 random characters, distinct from the other tokens). Railway supplies `PORT`.
 
-- `KEYAUTH_APP_NAME`
-- `KEYAUTH_OWNER_ID`
-- `KEYAUTH_SECRET`
-- `ADMIN_UPLOAD_TOKEN` (at least 24 characters)
-- `AUTH_TOKEN_SECRET` (at least 32 random characters; do not reuse the admin token)
-- `DATA_DIR=/data`
+Generate the HTTPS domain and set the public `WQ_AUTH_API_URL` repository variable in both IPA repositories. The workflows ask for `auth_profile_id` when run; enter the profile ID created in the admin page, such as `dm` or `dariel`.
 
-Railway supplies `PORT`. The service listens on `0.0.0.0`, checks `/health`, and Railway provides an HTTPS domain. Store the generated API URL for the iOS client configuration; it is public configuration, not a secret.
+At `/admin`, add a profile with its ID, label, exact KeyAuth App Name, Owner ID and secret. The secret is encrypted at rest and never returned to the page. Upload each `.dm` or `.3105` once; every profile uses the same shared patch catalog. To add future products, create a profile in the page and use its ID as the build input, without editing source code.
+
+On first startup, complete legacy KeyAuth environment triplets can be migrated into the encrypted profile store. After verifying the profiles appear in `/admin`, remove those legacy KeyAuth variables from Railway. Do not lose or change `PROFILE_ENCRYPTION_KEY` without first securely migrating the encrypted profile store.
 
 ## API
 
-- `POST /api/v1/auth/validate` with `{ "license": "...", "hwid": "..." }` validates through KeyAuth and returns a short-lived bearer token.
+- `POST /api/v1/auth/validate` with `{ "profileId": "dm", "license": "...", "hwid": "..." }` validates through that profile's KeyAuth app and returns a short-lived bearer token.
 - `GET /api/v1/packages` lists available packages; requires that bearer token.
 - `GET /api/v1/packages/:id/download` downloads one package; requires that bearer token.
+- `GET /api/v1/admin/profiles` lists profile IDs and non-secret metadata; requires the admin token.
+- `PUT /api/v1/admin/profiles/:id` creates or updates an encrypted KeyAuth profile; requires the admin token. On update, an empty secret keeps the existing one.
+- `DELETE /api/v1/admin/profiles/:id` removes a KeyAuth profile; requires the admin token.
 - `POST /api/v1/admin/packages` uploads one `.dm` or `.3105` multipart field named `file`; requires the administrator bearer token. Optional `name` controls its display name.
 - `DELETE /api/v1/admin/packages/:id` removes a package; requires the administrator bearer token.
 - `/admin` is the upload page. The admin token is only held in the page memory and sent over HTTPS.

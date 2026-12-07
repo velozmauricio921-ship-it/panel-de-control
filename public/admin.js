@@ -2,6 +2,13 @@ const tokenField = document.querySelector("#admin-token");
 const statusLine = document.querySelector("#status");
 const list = document.querySelector("#packages");
 const form = document.querySelector("#upload-form");
+const profileForm = document.querySelector("#profile-form");
+const profileList = document.querySelector("#profiles");
+const profileIdField = document.querySelector("#profile-id");
+const profileSecretField = document.querySelector("#keyauth-secret");
+const profileSecretHint = document.querySelector("#profile-secret-hint");
+const cancelProfileEdit = document.querySelector("#cancel-profile-edit");
+let editingProfileId = null;
 
 function setStatus(message, bad = false) {
   statusLine.textContent = message;
@@ -51,9 +58,73 @@ async function loadPackages() {
   }
 }
 
+async function loadProfiles() {
+  const response = await fetch("/api/v1/admin/profiles", { headers: headers() });
+  const result = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(result.error || "No se pudieron cargar los perfiles.");
+  profileList.replaceChildren();
+  for (const profile of result.profiles) {
+    const row = document.createElement("li");
+    const details = document.createElement("div");
+    const label = document.createElement("strong");
+    const meta = document.createElement("span");
+    const actions = document.createElement("div");
+    const edit = document.createElement("button");
+    const remove = document.createElement("button");
+    label.textContent = profile.label;
+    meta.textContent = `${profile.id} · ${profile.appName}`;
+    edit.type = "button";
+    edit.className = "quiet";
+    edit.textContent = "Editar";
+    edit.addEventListener("click", () => {
+      editingProfileId = profile.id;
+      profileIdField.value = profile.id;
+      profileIdField.readOnly = true;
+      profileForm.elements.label.value = profile.label;
+      profileForm.elements.appName.value = profile.appName;
+      profileForm.elements.ownerId.value = profile.ownerId;
+      profileSecretField.value = "";
+      profileSecretField.required = false;
+      profileSecretHint.hidden = false;
+      cancelProfileEdit.hidden = false;
+      profileIdField.focus();
+    });
+    remove.type = "button";
+    remove.className = "remove";
+    remove.textContent = "Eliminar";
+    remove.addEventListener("click", async () => {
+      if (!window.confirm(`¿Eliminar el perfil ${profile.label}? Las IPAs configuradas con él dejarán de autenticar.`)) return;
+      const deletion = await fetch(`/api/v1/admin/profiles/${encodeURIComponent(profile.id)}`, { method: "DELETE", headers: headers() });
+      if (!deletion.ok) return setStatus("No se pudo eliminar el perfil.", true);
+      if (editingProfileId === profile.id) resetProfileForm();
+      setStatus("Perfil eliminado.");
+      await loadProfiles();
+    });
+    details.append(label, meta);
+    actions.append(edit, remove);
+    row.append(details, actions);
+    profileList.append(row);
+  }
+  if (!result.profiles.length) {
+    const empty = document.createElement("li");
+    empty.className = "empty";
+    empty.textContent = "Todavía no hay perfiles.";
+    profileList.append(empty);
+  }
+}
+
+function resetProfileForm() {
+  editingProfileId = null;
+  profileForm.reset();
+  profileIdField.readOnly = false;
+  profileSecretField.required = true;
+  profileSecretHint.hidden = true;
+  cancelProfileEdit.hidden = true;
+}
+
 document.querySelector("#connect").addEventListener("click", async () => {
   try {
-    await loadPackages();
+    await Promise.all([loadProfiles(), loadPackages()]);
     setStatus("Conectado.");
   } catch (error) {
     setStatus(error.message, true);
@@ -62,7 +133,7 @@ document.querySelector("#connect").addEventListener("click", async () => {
 
 document.querySelector("#refresh").addEventListener("click", async () => {
   try {
-    await loadPackages();
+    await Promise.all([loadProfiles(), loadPackages()]);
     setStatus("Lista actualizada.");
   } catch (error) {
     setStatus(error.message, true);
@@ -81,6 +152,36 @@ form.addEventListener("submit", async (event) => {
     form.reset();
     setStatus("Archivo publicado.");
     await loadPackages();
+  } catch (error) {
+    setStatus(error.message, true);
+  } finally {
+    submit.disabled = false;
+  }
+});
+
+cancelProfileEdit.addEventListener("click", resetProfileForm);
+
+profileForm.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const submit = profileForm.querySelector("button[type=submit]");
+  submit.disabled = true;
+  try {
+    const profileId = editingProfileId || profileIdField.value.trim().toLowerCase();
+    const response = await fetch(`/api/v1/admin/profiles/${encodeURIComponent(profileId)}`, {
+      method: "PUT",
+      headers: { ...headers(), "Content-Type": "application/json" },
+      body: JSON.stringify({
+        label: profileForm.elements.label.value,
+        appName: profileForm.elements.appName.value,
+        ownerId: profileForm.elements.ownerId.value,
+        secret: profileSecretField.value,
+      }),
+    });
+    const result = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(result.error || "No se pudo guardar el perfil.");
+    resetProfileForm();
+    setStatus("Perfil guardado. Usa su ID al generar la IPA correspondiente.");
+    await loadProfiles();
   } catch (error) {
     setStatus(error.message, true);
   } finally {
