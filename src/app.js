@@ -314,11 +314,12 @@ export function createApp({
       try {
         const metadata = JSON.parse(await fsp.readFile(path.join(packagesDir, entry.name), "utf8"));
         const catalog = metadata.packageCatalog === "low" ? "low" : "high";
+        const subcategory = metadata.subcategory === "Visuals" ? "Visuals" : "Aim";
         if (packageCatalog && catalog !== packageCatalog) continue;
         const filePath = path.join(packagesDir, `${id}${metadata.extension}`);
         const stat = await fsp.stat(filePath);
         if (!stat.isFile()) continue;
-        results.push({ ...metadata, packageCatalog: catalog, id, size: stat.size });
+        results.push({ ...metadata, packageCatalog: catalog, subcategory, id, size: stat.size });
       } catch {
         continue;
       }
@@ -431,17 +432,26 @@ export function createApp({
   app.post("/api/v1/admin/packages", requirePackageManager, upload.single("file"), async (request, response, next) => {
     if (!request.file) return response.status(400).json({ error: "Selecciona un archivo .dm o .3105." });
     const packageCatalog = request.body?.packageCatalog;
+    const subcategory = request.body?.subcategory;
     if (packageCatalog !== "high" && packageCatalog !== "low") {
       await fsp.rm(request.file.path, { force: true }).catch(() => {});
       return response.status(400).json({ error: "Selecciona el catálogo de versión alta o baja." });
     }
+    if (subcategory !== "Aim" && subcategory !== "Visuals") {
+      await fsp.rm(request.file.path, { force: true }).catch(() => {});
+      return response.status(400).json({ error: "Selecciona Aim o Visuals como subcategoría." });
+    }
     const id = crypto.randomUUID();
     const extension = path.extname(request.file.originalname).toLowerCase();
+    if (packageCatalog === "low" && extension !== ".3105") {
+      await fsp.rm(request.file.path, { force: true }).catch(() => {});
+      return response.status(415).json({ error: "El catálogo de versión baja solo acepta archivos .3105." });
+    }
     const name = safeDisplayName(request.body?.name, path.basename(request.file.originalname, extension));
     try {
       const sha256 = await sha256File(request.file.path);
       await fsp.rename(request.file.path, path.join(packagesDir, `${id}${extension}`));
-      const metadata = { name, originalName: safeDisplayName(request.file.originalname, `${id}${extension}`), extension, sha256, uploadedAt: new Date().toISOString(), packageCatalog };
+      const metadata = { name, originalName: safeDisplayName(request.file.originalname, `${id}${extension}`), extension, sha256, uploadedAt: new Date().toISOString(), packageCatalog, subcategory };
       await fsp.writeFile(path.join(packagesDir, `${id}.json`), JSON.stringify(metadata), { flag: "wx" });
       return response.status(201).json({ package: { ...metadata, id, size: request.file.size } });
     } catch (error) {

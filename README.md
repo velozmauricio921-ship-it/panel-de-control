@@ -25,7 +25,7 @@ Create one Railway service from this directory and attach a persistent Volume mo
 
 Generate the HTTPS domain and set the public `WQ_AUTH_API_URL` repository variable in each IPA repository (DM, Dariel, GIAN, GUSZ and TREM BALA). The workflows ask for `auth_profile_id` when run; use the matching ID configured in the admin page.
 
-At `/admin`, add each profile with its ID, label, exact KeyAuth App Name, Owner ID, secret and package catalog. The secret is encrypted at rest and never returned to the page. Upload `.dm`/`.3105` files to the matching high or low catalog; authenticated apps can list and download only their assigned catalog. To add future products, create a profile and use its ID as the build input, without editing source code.
+At `/admin`, add each profile with its ID, label, exact KeyAuth App Name, Owner ID, secret and package catalog. The secret is encrypted at rest and never returned to the page. Upload files to the matching high/low catalog and Aim/Visuals subcategory; high accepts `.dm` and `.3105`, while low accepts `.3105` only. Authenticated apps can list and download only their assigned catalog. To add future products, create a profile and use its ID as the build input, without editing source code.
 
 On first startup, complete legacy KeyAuth environment triplets can be migrated into the encrypted profile store. After verifying the profiles appear in `/admin`, remove those legacy KeyAuth variables from Railway. Do not lose or change `PROFILE_ENCRYPTION_KEY` without first securely migrating the encrypted profile store.
 
@@ -38,7 +38,7 @@ On first startup, complete legacy KeyAuth environment triplets can be migrated i
 - `GET /api/v1/admin/profiles` lists profile IDs and non-secret metadata; requires the full admin token.
 - `PUT /api/v1/admin/profiles/:id` creates or updates an encrypted KeyAuth profile; requires the admin token. On update, an empty secret keeps the existing one.
 - `DELETE /api/v1/admin/profiles/:id` removes a KeyAuth profile; requires the admin token.
-- `POST /api/v1/admin/packages` uploads one `.dm` or `.3105` multipart field named `file`; multipart field `packageCatalog` must be `high` or `low`. Requires either admin token. Optional `name` controls its display name.
+- `POST /api/v1/admin/packages` uploads one `.dm` or `.3105` multipart field named `file`; multipart fields `packageCatalog` (`high` or `low`) and `subcategory` (`Aim` or `Visuals`) are required. Requires either admin token. Optional `name` controls its display name.
 - `DELETE /api/v1/admin/packages/:id` removes a package; requires either admin token.
 - `/admin` is the upload page. The admin token is only held in the page memory and sent over HTTPS.
 

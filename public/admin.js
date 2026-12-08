@@ -36,7 +36,7 @@ async function loadPackages(catalog) {
     const meta = document.createElement("span");
     const remove = document.createElement("button");
     name.textContent = item.name;
-    meta.textContent = `${item.originalName} · ${sizeText(item.size)}`;
+    meta.textContent = `${item.originalName} · ${item.subcategory || "Aim"} · ${sizeText(item.size)}`;
     remove.type = "button";
     remove.className = "remove";
     remove.textContent = "Eliminar";

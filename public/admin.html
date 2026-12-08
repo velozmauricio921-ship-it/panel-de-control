@@ -49,16 +49,6 @@
       </form>
       <ul id="profiles" aria-live="polite"></ul>
     </section>
-    <section aria-labelledby="upload-title">
-      <h2 id="upload-title">Subir archivo</h2>
-      <form id="upload-form">
-        <label for="package-name">Nombre visible</label>
-        <input id="package-name" name="name" maxlength="120" placeholder="Ej. Shader normal">
-        <label for="package-file">Archivo .3105 o .dm</label>
-        <input id="package-file" name="file" type="file" accept=".3105,.dm" required>
-        <button type="submit">Subir paquete</button>
-      </form>
-    </section>
     <section aria-labelledby="patches-title">
       <div class="section-heading">
         <h2 id="patches-title">Catálogos de patches</h2>
@@ -71,6 +61,11 @@
           <input id="high-package-name" name="name" maxlength="120" placeholder="Ej. Shader normal">
           <label for="high-package-file">Archivo .3105 o .dm</label>
           <input id="high-package-file" name="file" type="file" accept=".3105,.dm" required>
+          <label for="high-subcategory">Carpeta de Free Fire</label>
+          <select id="high-subcategory" name="subcategory">
+            <option value="Aim">Aim</option>
+            <option value="Visuals">Visuals</option>
+          </select>
           <button type="submit">Subir a versión alta</button>
         </form>
         <ul id="packages-high" aria-live="polite"></ul>
@@ -80,8 +75,13 @@
         <form class="upload-form" data-catalog="low">
           <label for="low-package-name">Nombre visible</label>
           <input id="low-package-name" name="name" maxlength="120" placeholder="Ej. Shader normal">
-          <label for="low-package-file">Archivo .3105 o .dm</label>
-          <input id="low-package-file" name="file" type="file" accept=".3105,.dm" required>
+          <label for="low-package-file">Archivo .3105 para GIAN, GUSZ y TREM BALA</label>
+          <input id="low-package-file" name="file" type="file" accept=".3105" required>
+          <label for="low-subcategory">Carpeta de Free Fire</label>
+          <select id="low-subcategory" name="subcategory">
+            <option value="Aim">Aim</option>
+            <option value="Visuals">Visuals</option>
+          </select>
           <button type="submit">Subir a versión baja</button>
         </form>
         <ul id="packages-low" aria-live="polite"></ul>

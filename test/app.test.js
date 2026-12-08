@@ -259,6 +259,7 @@ test("patch manager can upload and remove supported package files", async () => 
   const uploadForm = new FormData();
   uploadForm.append("name", "Prueba segura");
   uploadForm.append("packageCatalog", "high");
+  uploadForm.append("subcategory", "Aim");
   uploadForm.append("file", new Blob(["patch-data"]), "demo.dm");
   const uploaded = await fetch(`${baseURL}/api/v1/admin/packages`, {
     method: "POST",
@@ -305,6 +306,7 @@ test("patch manager can upload and remove supported package files", async () => 
   const lowForm = new FormData();
   lowForm.append("name", "Prueba baja");
   lowForm.append("packageCatalog", "low");
+  lowForm.append("subcategory", "Visuals");
   lowForm.append("file", new Blob(["low-patch-data"]), "demo-low.3105");
   const lowUpload = await fetch(`${baseURL}/api/v1/admin/packages`, {
     method: "POST",
@@ -313,6 +315,7 @@ test("patch manager can upload and remove supported package files", async () => 
   });
   assert.equal(lowUpload.status, 201);
   const { package: lowItem } = await lowUpload.json();
+  assert.equal(lowItem.subcategory, "Visuals");
   const lowListing = await fetch(`${baseURL}/api/v1/packages`, {
     headers: { authorization: `Bearer ${globalThis.accessTokens.gian}`, "x-device-id": deviceID },
   });
@@ -322,6 +325,17 @@ test("patch manager can upload and remove supported package files", async () => 
   });
   assert.equal(lowDownload.status, 200);
   assert.equal(await lowDownload.text(), "low-patch-data");
+  const invalidLowForm = new FormData();
+  invalidLowForm.append("name", "Formato incompatible");
+  invalidLowForm.append("packageCatalog", "low");
+  invalidLowForm.append("subcategory", "Aim");
+  invalidLowForm.append("file", new Blob(["dm-data"]), "demo.dm");
+  const invalidLowUpload = await fetch(`${baseURL}/api/v1/admin/packages`, {
+    method: "POST",
+    headers: { authorization: `Bearer ${patchManagerToken}` },
+    body: invalidLowForm,
+  });
+  assert.equal(invalidLowUpload.status, 415);
   const crossCatalogList = await fetch(`${baseURL}/api/v1/packages`, {
     headers: { authorization: `Bearer ${globalThis.accessTokens.dm}`, "x-device-id": deviceID },
   });
