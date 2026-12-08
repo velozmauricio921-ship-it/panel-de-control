@@ -36,21 +36,22 @@ function signAccessToken(payload, secret) {
 }
 
 function verifyAccessToken(token, secret, hwid, authProfiles) {
-  if (typeof token !== "string") return false;
-  if (typeof hwid !== "string" || !hwid.length || hwid.length > 128) return false;
+  if (typeof token !== "string") return null;
+  if (typeof hwid !== "string" || !hwid.length || hwid.length > 128) return null;
   const [body, signature, extra] = token.split(".");
-  if (!body || !signature || extra) return false;
+  if (!body || !signature || extra) return null;
   const expected = crypto.createHmac("sha256", secret).update(body).digest("base64url");
-  if (!constantTimeEqual(signature, expected)) return false;
+  if (!constantTimeEqual(signature, expected)) return null;
   try {
     const payload = JSON.parse(Buffer.from(body, "base64url").toString("utf8"));
     const hwidHash = createHash("sha256").update(hwid).digest("hex");
-    return Number.isInteger(payload.exp) && payload.exp > Math.floor(Date.now() / 1000) &&
+    const valid = Number.isInteger(payload.exp) && payload.exp > Math.floor(Date.now() / 1000) &&
       constantTimeEqual(payload.hwidHash, hwidHash) &&
       typeof payload.profileId === "string" && Object.hasOwn(authProfiles, payload.profileId) &&
       authProfiles[payload.profileId].paused !== true;
+    return valid ? payload : null;
   } catch {
-    return false;
+    return null;
   }
 }
 
@@ -66,14 +67,21 @@ function safeDisplayName(value, fallback) {
   return name.slice(0, 120) || fallback;
 }
 
-function normalizeProfile(profile) {
+function defaultPackageCatalog(profileId) {
+  return profileId === "dm" || profileId === "dariel" ? "high" : "low";
+}
+
+function normalizeProfile(profile, fallbackCatalog = "low") {
   if (!profile || typeof profile !== "object") return null;
   const label = typeof profile.label === "string" ? profile.label.trim().slice(0, 80) : "";
   const appName = typeof profile.appName === "string" ? profile.appName.trim().slice(0, 120) : "";
   const ownerId = typeof profile.ownerId === "string" ? profile.ownerId.trim().slice(0, 200) : "";
   const secret = typeof profile.keyAuthSecret === "string" ? profile.keyAuthSecret : "";
+  const packageCatalog = profile.packageCatalog === "high" || profile.packageCatalog === "low"
+    ? profile.packageCatalog
+    : fallbackCatalog;
   if (!label || !appName || !ownerId || !secret || secret.length > 4096) return null;
-  return { label, appName, ownerId, keyAuthSecret: secret, paused: profile.paused === true };
+  return { label, appName, ownerId, keyAuthSecret: secret, paused: profile.paused === true, packageCatalog };
 }
 
 function encryptProfiles(profiles, encryptionKey) {
@@ -102,7 +110,7 @@ function decryptProfiles(serialized, encryptionKey) {
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error("Invalid encrypted profile store");
   const profiles = {};
   for (const [profileId, value] of Object.entries(parsed)) {
-    const profile = normalizeProfile(value);
+    const profile = normalizeProfile(value, defaultPackageCatalog(profileId));
     if (!PROFILE_ID_PATTERN.test(profileId) || !profile) throw new Error("Invalid profile data in encrypted store");
     profiles[profileId] = profile;
   }
@@ -159,7 +167,7 @@ export function createApp({
   } else {
     authProfiles = {};
     for (const [profileId, value] of Object.entries(initialProfiles)) {
-      const profile = normalizeProfile(value);
+      const profile = normalizeProfile(value, defaultPackageCatalog(profileId));
       if (!PROFILE_ID_PATTERN.test(profileId) || !profile) throw new Error(`Invalid initial KeyAuth profile: ${profileId}`);
       authProfiles[profileId] = profile;
     }
@@ -268,9 +276,11 @@ export function createApp({
 
   function requireAccess(request, response, next) {
     const token = request.get("authorization")?.match(/^Bearer (.+)$/i)?.[1];
-    if (!verifyAccessToken(token, authTokenSecret, request.get("x-device-id"), authProfiles)) {
+    const payload = verifyAccessToken(token, authTokenSecret, request.get("x-device-id"), authProfiles);
+    if (!payload) {
       return response.status(401).json({ error: "Sesión no válida o vencida." });
     }
+    request.packageCatalog = authProfiles[payload.profileId].packageCatalog;
     next();
   }
 
@@ -294,7 +304,7 @@ export function createApp({
     next();
   }
 
-  async function getPackages() {
+  async function getPackages(packageCatalog = null) {
     const entries = await fsp.readdir(packagesDir, { withFileTypes: true });
     const results = [];
     for (const entry of entries) {
@@ -303,10 +313,12 @@ export function createApp({
       if (!PACKAGE_ID_PATTERN.test(id)) continue;
       try {
         const metadata = JSON.parse(await fsp.readFile(path.join(packagesDir, entry.name), "utf8"));
+        const catalog = metadata.packageCatalog === "low" ? "low" : "high";
+        if (packageCatalog && catalog !== packageCatalog) continue;
         const filePath = path.join(packagesDir, `${id}${metadata.extension}`);
         const stat = await fsp.stat(filePath);
         if (!stat.isFile()) continue;
-        results.push({ ...metadata, id, size: stat.size });
+        results.push({ ...metadata, packageCatalog: catalog, id, size: stat.size });
       } catch {
         continue;
       }
@@ -316,7 +328,7 @@ export function createApp({
 
   app.get("/api/v1/packages", requireAccess, async (_request, response, next) => {
     try {
-      response.json({ packages: await getPackages() });
+      response.json({ packages: await getPackages(_request.packageCatalog) });
     } catch (error) {
       next(error);
     }
@@ -327,6 +339,8 @@ export function createApp({
     try {
       const metadataPath = path.join(packagesDir, `${request.params.id}.json`);
       const metadata = JSON.parse(await fsp.readFile(metadataPath, "utf8"));
+      const packageCatalog = metadata.packageCatalog === "low" ? "low" : "high";
+      if (packageCatalog !== request.packageCatalog) return response.status(404).json({ error: "Archivo no encontrado." });
       const filePath = path.join(packagesDir, `${request.params.id}${metadata.extension}`);
       response.setHeader("Content-Type", "application/octet-stream");
       response.setHeader("Content-Disposition", `attachment; filename="${request.params.id}${metadata.extension}"`);
@@ -344,7 +358,9 @@ export function createApp({
 
   app.get("/api/v1/admin/packages", requirePackageManager, async (_request, response, next) => {
     try {
-      response.json({ packages: await getPackages() });
+      const catalog = _request.query.catalog;
+      if (catalog && catalog !== "high" && catalog !== "low") return response.status(400).json({ error: "Catálogo inválido." });
+      response.json({ packages: await getPackages(catalog || null) });
     } catch (error) {
       next(error);
     }
@@ -353,7 +369,7 @@ export function createApp({
   app.get("/api/v1/admin/profiles", requireAdmin, (_request, response) => {
     response.json({
       profiles: Object.entries(authProfiles)
-        .map(([id, profile]) => ({ id, label: profile.label, appName: profile.appName, ownerId: profile.ownerId, paused: profile.paused }))
+        .map(([id, profile]) => ({ id, label: profile.label, appName: profile.appName, ownerId: profile.ownerId, paused: profile.paused, packageCatalog: profile.packageCatalog }))
         .sort((left, right) => left.label.localeCompare(right.label)),
     });
   });
@@ -369,6 +385,7 @@ export function createApp({
       ownerId: body.ownerId,
       keyAuthSecret: body.secret || previous?.keyAuthSecret,
       paused: previous?.paused,
+      packageCatalog: body.packageCatalog || previous?.packageCatalog || defaultPackageCatalog(profileId),
     });
     if (!candidate) return response.status(400).json({ error: "Completa nombre visible, App Name, Owner ID y secreto para crear un perfil." });
     const updated = { ...authProfiles, [profileId]: candidate };
@@ -413,13 +430,18 @@ export function createApp({
 
   app.post("/api/v1/admin/packages", requirePackageManager, upload.single("file"), async (request, response, next) => {
     if (!request.file) return response.status(400).json({ error: "Selecciona un archivo .dm o .3105." });
+    const packageCatalog = request.body?.packageCatalog;
+    if (packageCatalog !== "high" && packageCatalog !== "low") {
+      await fsp.rm(request.file.path, { force: true }).catch(() => {});
+      return response.status(400).json({ error: "Selecciona el catálogo de versión alta o baja." });
+    }
     const id = crypto.randomUUID();
     const extension = path.extname(request.file.originalname).toLowerCase();
     const name = safeDisplayName(request.body?.name, path.basename(request.file.originalname, extension));
     try {
       const sha256 = await sha256File(request.file.path);
       await fsp.rename(request.file.path, path.join(packagesDir, `${id}${extension}`));
-      const metadata = { name, originalName: safeDisplayName(request.file.originalname, `${id}${extension}`), extension, sha256, uploadedAt: new Date().toISOString() };
+      const metadata = { name, originalName: safeDisplayName(request.file.originalname, `${id}${extension}`), extension, sha256, uploadedAt: new Date().toISOString(), packageCatalog };
       await fsp.writeFile(path.join(packagesDir, `${id}.json`), JSON.stringify(metadata), { flag: "wx" });
       return response.status(201).json({ package: { ...metadata, id, size: request.file.size } });
     } catch (error) {

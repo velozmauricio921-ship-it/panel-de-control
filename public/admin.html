@@ -34,6 +34,11 @@
         <input id="keyauth-app-name" name="appName" maxlength="120" required>
         <label for="keyauth-owner-id">Owner ID de KeyAuth</label>
         <input id="keyauth-owner-id" name="ownerId" maxlength="200" required>
+        <label for="profile-catalog">Catálogo de patches</label>
+        <select id="profile-catalog" name="packageCatalog" required>
+          <option value="high">Versión alta</option>
+          <option value="low" selected>Versión baja</option>
+        </select>
         <label for="keyauth-secret">Secret de KeyAuth</label>
         <input id="keyauth-secret" name="secret" type="password" autocomplete="new-password" required>
         <p id="profile-secret-hint" class="hint" hidden>Deja el secreto vacío para conservar el que ya está guardado.</p>
@@ -54,13 +59,30 @@
         <button type="submit">Subir paquete</button>
       </form>
     </section>
-    <section aria-labelledby="list-title">
+    <section aria-labelledby="patches-title">
       <div class="section-heading">
-        <h2 id="list-title">Archivos publicados</h2>
-        <button id="refresh" class="quiet" type="button" aria-label="Actualizar lista" title="Actualizar">↻</button>
+        <h2 id="patches-title">Catálogos de patches</h2>
+        <button id="refresh" class="quiet" type="button" aria-label="Actualizar listas" title="Actualizar">↻</button>
       </div>
-      <ul id="packages" aria-live="polite"></ul>
-    </section>
-  </main>
-</body>
-</html>
+      <div class="patch-catalog">
+        <h3>Versión alta</h3>
+        <form class="upload-form" data-catalog="high">
+          <label for="high-package-name">Nombre visible</label>
+          <input id="high-package-name" name="name" maxlength="120" placeholder="Ej. Shader normal">
+          <label for="high-package-file">Archivo .3105 o .dm</label>
+          <input id="high-package-file" name="file" type="file" accept=".3105,.dm" required>
+          <button type="submit">Subir a versión alta</button>
+        </form>
+        <ul id="packages-high" aria-live="polite"></ul>
+      </div>
+      <div class="patch-catalog">
+        <h3>Versión baja</h3>
+        <form class="upload-form" data-catalog="low">
+          <label for="low-package-name">Nombre visible</label>
+          <input id="low-package-name" name="name" maxlength="120" placeholder="Ej. Shader normal">
+          <label for="low-package-file">Archivo .3105 o .dm</label>
+          <input id="low-package-file" name="file" type="file" accept=".3105,.dm" required>
+          <button type="submit">Subir a versión baja</button>
+        </form>
+        <ul id="packages-low" aria-live="polite"></ul>
+      </div>

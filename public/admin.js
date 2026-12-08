@@ -1,7 +1,5 @@
 const tokenField = document.querySelector("#admin-token");
 const statusLine = document.querySelector("#status");
-const list = document.querySelector("#packages");
-const form = document.querySelector("#upload-form");
 const profileForm = document.querySelector("#profile-form");
 const profileList = document.querySelector("#profiles");
 const profileIdField = document.querySelector("#profile-id");
@@ -25,8 +23,9 @@ function sizeText(bytes) {
   return new Intl.NumberFormat("es", { style: "unit", unit: "megabyte", maximumFractionDigits: 1 }).format(bytes / 1_000_000);
 }
 
-async function loadPackages() {
-  const response = await fetch("/api/v1/admin/packages", { headers: headers() });
+async function loadPackages(catalog) {
+  const list = document.querySelector(`#packages-${catalog}`);
+  const response = await fetch(`/api/v1/admin/packages?catalog=${encodeURIComponent(catalog)}`, { headers: headers() });
   const result = await response.json().catch(() => ({}));
   if (!response.ok) throw new Error(result.error || "No se pudo cargar la lista.");
   list.replaceChildren();
@@ -46,7 +45,7 @@ async function loadPackages() {
       const deletion = await fetch(`/api/v1/admin/packages/${encodeURIComponent(item.id)}`, { method: "DELETE", headers: headers() });
       if (!deletion.ok) return setStatus("No se pudo eliminar el archivo.", true);
       setStatus("Archivo eliminado.");
-      await loadPackages();
+      await loadPackages(catalog);
     });
     details.append(name, meta);
     row.append(details, remove);
@@ -76,7 +75,7 @@ async function loadProfiles() {
     const toggle = document.createElement("button");
     const remove = document.createElement("button");
     label.textContent = profile.label;
-    meta.textContent = `${profile.id} · ${profile.appName}`;
+    meta.textContent = `${profile.id} · ${profile.appName} · Versión ${profile.packageCatalog === "high" ? "alta" : "baja"}`;
     state.className = profile.paused ? "profile-status paused" : "profile-status";
     state.textContent = profile.paused ? "Pausado" : "Activo";
     actions.className = "profile-actions";
@@ -90,6 +89,7 @@ async function loadProfiles() {
       profileForm.elements.label.value = profile.label;
       profileForm.elements.appName.value = profile.appName;
       profileForm.elements.ownerId.value = profile.ownerId;
+      profileForm.elements.packageCatalog.value = profile.packageCatalog;
       profileSecretField.value = "";
       profileSecretField.required = false;
       profileSecretHint.hidden = false;
@@ -152,7 +152,7 @@ async function loadAdminData() {
     profileList.replaceChildren();
     resetProfileForm();
   }
-  const requests = [loadPackages()];
+  const requests = [loadPackages("high"), loadPackages("low")];
   if (currentRole === "owner") requests.push(loadProfiles());
   await Promise.all(requests);
 }
@@ -184,24 +184,28 @@ document.querySelector("#refresh").addEventListener("click", async () => {
   }
 });
 
-form.addEventListener("submit", async (event) => {
-  event.preventDefault();
-  const submit = form.querySelector("button[type=submit]");
-  submit.disabled = true;
-  try {
-    const data = new FormData(form);
-    const response = await fetch("/api/v1/admin/packages", { method: "POST", headers: headers(), body: data });
-    const result = await response.json().catch(() => ({}));
-    if (!response.ok) throw new Error(result.error || "No se pudo subir el archivo.");
-    form.reset();
-    setStatus("Archivo publicado.");
-    await loadPackages();
-  } catch (error) {
-    setStatus(error.message, true);
-  } finally {
-    submit.disabled = false;
-  }
-});
+for (const form of document.querySelectorAll(".upload-form")) {
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const catalog = form.dataset.catalog;
+    const submit = form.querySelector("button[type=submit]");
+    submit.disabled = true;
+    try {
+      const data = new FormData(form);
+      data.set("packageCatalog", catalog);
+      const response = await fetch("/api/v1/admin/packages", { method: "POST", headers: headers(), body: data });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(result.error || "No se pudo subir el archivo.");
+      form.reset();
+      setStatus(`Archivo publicado en versión ${catalog === "high" ? "alta" : "baja"}.`);
+      await loadPackages(catalog);
+    } catch (error) {
+      setStatus(error.message, true);
+    } finally {
+      submit.disabled = false;
+    }
+  });
+}
 
 cancelProfileEdit.addEventListener("click", resetProfileForm);
 
@@ -218,6 +222,7 @@ profileForm.addEventListener("submit", async (event) => {
         label: profileForm.elements.label.value,
         appName: profileForm.elements.appName.value,
         ownerId: profileForm.elements.ownerId.value,
+        packageCatalog: profileForm.elements.packageCatalog.value,
         secret: profileSecretField.value,
       }),
     });

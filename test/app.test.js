@@ -258,6 +258,7 @@ test("patch manager can upload and remove supported package files", async () => 
 
   const uploadForm = new FormData();
   uploadForm.append("name", "Prueba segura");
+  uploadForm.append("packageCatalog", "high");
   uploadForm.append("file", new Blob(["patch-data"]), "demo.dm");
   const uploaded = await fetch(`${baseURL}/api/v1/admin/packages`, {
     method: "POST",
@@ -274,21 +275,65 @@ test("patch manager can upload and remove supported package files", async () => 
     headers: { authorization: `Bearer ${globalThis.accessTokens.dm}`, "x-device-id": deviceID },
   });
   assert.equal((await listing.json()).packages.length, 1);
-  const sharedListing = await fetch(`${baseURL}/api/v1/packages`, {
+  const highDarielListing = await fetch(`${baseURL}/api/v1/packages`, {
     headers: { authorization: `Bearer ${globalThis.accessTokens.dariel}`, "x-device-id": deviceID },
   });
-  assert.equal((await sharedListing.json()).packages.length, 1);
+  assert.equal((await highDarielListing.json()).packages.length, 1);
   const download = await fetch(`${baseURL}/api/v1/packages/${item.id}/download`, {
     headers: { authorization: `Bearer ${globalThis.accessTokens.dm}`, "x-device-id": deviceID },
   });
   assert.equal(download.status, 200);
   assert.equal(await download.text(), "patch-data");
-
-  const deleted = await fetch(`${baseURL}/api/v1/admin/packages/${item.id}`, {
-    method: "DELETE",
-    headers: { authorization: `Bearer ${patchManagerToken}` },
+  const lowProfile = await fetch(`${baseURL}/api/v1/admin/profiles/gian`, {
+    method: "PUT",
+    headers: { authorization: `Bearer ${adminToken}`, "content-type": "application/json" },
+    body: JSON.stringify({ label: "Gian", appName: "BAIJ STORE Gian", ownerId: "owner-gian", secret: "secret-gian", packageCatalog: "low" }),
   });
-  assert.equal(deleted.status, 204);
+  assert.equal(lowProfile.status, 200);
+  const lowValidation = await fetch(`${baseURL}/api/v1/auth/validate`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ profileId: "gian", license: "license-gian", hwid: deviceID }),
+  });
+  assert.equal(lowValidation.status, 200);
+  globalThis.accessTokens.gian = (await lowValidation.json()).accessToken;
+  const crossCatalogDownload = await fetch(`${baseURL}/api/v1/packages/${item.id}/download`, {
+    headers: { authorization: `Bearer ${globalThis.accessTokens.gian}`, "x-device-id": deviceID },
+  });
+  assert.equal(crossCatalogDownload.status, 404);
+
+  const lowForm = new FormData();
+  lowForm.append("name", "Prueba baja");
+  lowForm.append("packageCatalog", "low");
+  lowForm.append("file", new Blob(["low-patch-data"]), "demo-low.3105");
+  const lowUpload = await fetch(`${baseURL}/api/v1/admin/packages`, {
+    method: "POST",
+    headers: { authorization: `Bearer ${patchManagerToken}` },
+    body: lowForm,
+  });
+  assert.equal(lowUpload.status, 201);
+  const { package: lowItem } = await lowUpload.json();
+  const lowListing = await fetch(`${baseURL}/api/v1/packages`, {
+    headers: { authorization: `Bearer ${globalThis.accessTokens.gian}`, "x-device-id": deviceID },
+  });
+  assert.equal((await lowListing.json()).packages.length, 1);
+  const lowDownload = await fetch(`${baseURL}/api/v1/packages/${lowItem.id}/download`, {
+    headers: { authorization: `Bearer ${globalThis.accessTokens.gian}`, "x-device-id": deviceID },
+  });
+  assert.equal(lowDownload.status, 200);
+  assert.equal(await lowDownload.text(), "low-patch-data");
+  const crossCatalogList = await fetch(`${baseURL}/api/v1/packages`, {
+    headers: { authorization: `Bearer ${globalThis.accessTokens.dm}`, "x-device-id": deviceID },
+  });
+  assert.equal((await crossCatalogList.json()).packages.length, 1);
+
+  for (const uploadedItem of [item, lowItem]) {
+    const deleted = await fetch(`${baseURL}/api/v1/admin/packages/${uploadedItem.id}`, {
+      method: "DELETE",
+      headers: { authorization: `Bearer ${patchManagerToken}` },
+    });
+    assert.equal(deleted.status, 204);
+  }
 });
 
 test("upload rejects extensions outside the patch formats", async () => {

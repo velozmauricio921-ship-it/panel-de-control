@@ -21,24 +21,24 @@ Open `http://localhost:3000/admin` to add KeyAuth profiles and upload or remove 
 
 ## Railway
 
-Create one Railway service from this directory and attach a persistent Volume mounted at `/data` in the Railway dashboard; `railway.toml` does not create volumes. The Free plan allows one volume of up to 0.5 GB per project. Set `DATA_DIR=/data`, `ADMIN_UPLOAD_TOKEN` (at least 24 characters), `PATCH_MANAGER_TOKEN` (optional, at least 24 characters and different from the admin token), `AUTH_TOKEN_SECRET` (at least 32 random characters) and `PROFILE_ENCRYPTION_KEY` (at least 32 random characters, distinct from the other tokens). Give `PATCH_MANAGER_TOKEN` to patch maintainers; it cannot access KeyAuth profiles. On Railway, startup now fails if a volume is not attached or `DATA_DIR` does not match `RAILWAY_VOLUME_MOUNT_PATH`. A new volume starts empty: back up and migrate any still-available `./data` contents before switching paths. Railway supplies `PORT`.
+Create one Railway service from this directory and attach a persistent Volume mounted at `/data` in the Railway dashboard; `railway.toml` does not create volumes. The Free plan allows one volume of up to 0.5 GB per project. Set `DATA_DIR=/data`, `ADMIN_UPLOAD_TOKEN` (at least 24 characters), `PATCH_MANAGER_TOKEN` (optional, at least 24 characters and different from the admin token), `AUTH_TOKEN_SECRET` (at least 32 random characters) and `PROFILE_ENCRYPTION_KEY` (at least 32 random characters, distinct from the other tokens). Give `PATCH_MANAGER_TOKEN` to patch maintainers; it cannot access KeyAuth profiles. Profiles are assigned to `high` or `low` package catalogs; DM/Dariel default to `high`, while other IDs default to `low`. On Railway, startup now fails if a volume is not attached or `DATA_DIR` does not match `RAILWAY_VOLUME_MOUNT_PATH`. A new volume starts empty: back up and migrate any still-available `./data` contents before switching paths. Railway supplies `PORT`.
 
-Generate the HTTPS domain and set the public `WQ_AUTH_API_URL` repository variable in both IPA repositories. The workflows ask for `auth_profile_id` when run; enter the profile ID created in the admin page, such as `dm` or `dariel`.
+Generate the HTTPS domain and set the public `WQ_AUTH_API_URL` repository variable in each IPA repository (DM, Dariel, GIAN, GUSZ and TREM BALA). The workflows ask for `auth_profile_id` when run; use the matching ID configured in the admin page.
 
-At `/admin`, add a profile with its ID, label, exact KeyAuth App Name, Owner ID and secret. The secret is encrypted at rest and never returned to the page. Upload each `.dm` or `.3105` once; every profile uses the same shared patch catalog. To add future products, create a profile in the page and use its ID as the build input, without editing source code.
+At `/admin`, add each profile with its ID, label, exact KeyAuth App Name, Owner ID, secret and package catalog. The secret is encrypted at rest and never returned to the page. Upload `.dm`/`.3105` files to the matching high or low catalog; authenticated apps can list and download only their assigned catalog. To add future products, create a profile and use its ID as the build input, without editing source code.
 
 On first startup, complete legacy KeyAuth environment triplets can be migrated into the encrypted profile store. After verifying the profiles appear in `/admin`, remove those legacy KeyAuth variables from Railway. Do not lose or change `PROFILE_ENCRYPTION_KEY` without first securely migrating the encrypted profile store.
 
 ## API
 
 - `POST /api/v1/auth/validate` with `{ "profileId": "dm", "license": "...", "hwid": "..." }` validates through that profile's KeyAuth app and returns a short-lived bearer token.
-- `GET /api/v1/packages` lists available packages; requires that bearer token.
+- `GET /api/v1/packages` lists packages in the authenticated profile's assigned catalog; requires that bearer token.
 - `GET /api/v1/packages/:id/download` downloads one package; requires that bearer token.
 - `GET /api/v1/admin/session` identifies the authenticated admin role; requires either admin token.
 - `GET /api/v1/admin/profiles` lists profile IDs and non-secret metadata; requires the full admin token.
 - `PUT /api/v1/admin/profiles/:id` creates or updates an encrypted KeyAuth profile; requires the admin token. On update, an empty secret keeps the existing one.
 - `DELETE /api/v1/admin/profiles/:id` removes a KeyAuth profile; requires the admin token.
-- `POST /api/v1/admin/packages` uploads one `.dm` or `.3105` multipart field named `file`; requires either admin token. Optional `name` controls its display name.
+- `POST /api/v1/admin/packages` uploads one `.dm` or `.3105` multipart field named `file`; multipart field `packageCatalog` must be `high` or `low`. Requires either admin token. Optional `name` controls its display name.
 - `DELETE /api/v1/admin/packages/:id` removes a package; requires either admin token.
 - `/admin` is the upload page. The admin token is only held in the page memory and sent over HTTPS.
 
