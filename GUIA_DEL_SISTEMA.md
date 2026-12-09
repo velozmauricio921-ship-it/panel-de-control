@@ -76,7 +76,7 @@ El panel tiene secciones **Version alta** y **Version baja** y, dentro de cada u
 
 - Formatos aceptados: `.dm` y `.3105` en version alta; solo `.3105` en version baja.
 - Tamano maximo actual: 512 MB.
-- `Nombre visible` es solo una etiqueta del panel.
+- `Nombre visible` es el nombre que la IPA muestra en **Patches**; el nombre original del archivo queda como dato de referencia.
 - La API calcula SHA-256; la app vuelve a comprobarlo antes de importar.
 - Los paquetes existentes sin categoria se consideran version alta por seguridad. Para que un patch antiguo sea de version baja, vuelve a subirlo desde la seccion **Version baja** y elimina la copia anterior si ya no la necesitas.
 - Archivos protegidos siguen pidiendo su contrasena al importarse.

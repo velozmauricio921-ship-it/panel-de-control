@@ -11,7 +11,8 @@ import helmet from "helmet";
 import multer from "multer";
 
 const KEYAUTH_URL = "https://keyauth.win/api/1.2/";
-const ACCESS_TOKEN_TTL_SECONDS = 15 * 60;
+const ACCESS_TOKEN_VERSION = 2;
+const ACCESS_TOKEN_TTL_SECONDS = 90;
 const MAX_UPLOAD_BYTES = 512 * 1024 * 1024;
 const PACKAGE_ID_PATTERN = /^[0-9a-f-]{36}$/i;
 const PROFILE_ID_PATTERN = /^[a-z0-9][a-z0-9_-]{0,39}$/;
@@ -45,7 +46,8 @@ function verifyAccessToken(token, secret, hwid, authProfiles) {
   try {
     const payload = JSON.parse(Buffer.from(body, "base64url").toString("utf8"));
     const hwidHash = createHash("sha256").update(hwid).digest("hex");
-    const valid = Number.isInteger(payload.exp) && payload.exp > Math.floor(Date.now() / 1000) &&
+    const valid = payload.tokenVersion === ACCESS_TOKEN_VERSION &&
+      Number.isInteger(payload.exp) && payload.exp > Math.floor(Date.now() / 1000) &&
       constantTimeEqual(payload.hwidHash, hwidHash) &&
       typeof payload.profileId === "string" && Object.hasOwn(authProfiles, payload.profileId) &&
       authProfiles[payload.profileId].paused !== true;
@@ -183,7 +185,7 @@ export function createApp({
   app.get("/admin", (_request, response) => response.sendFile(path.join(PUBLIC_DIR, "admin.html")));
   app.get("/health", (_request, response) => response.json({ ok: true }));
 
-  const validateLimit = rateLimit({ windowMs: 60_000, limit: 12, standardHeaders: "draft-7", legacyHeaders: false });
+  const validateLimit = rateLimit({ windowMs: 60_000, limit: 240, standardHeaders: "draft-7", legacyHeaders: false });
   app.post("/api/v1/auth/validate", validateLimit, async (request, response) => {
     const profileId = typeof request.body?.profileId === "string" ? request.body.profileId.trim().toLowerCase() : "";
     const profile = Object.hasOwn(authProfiles, profileId) ? authProfiles[profileId] : null;
@@ -241,6 +243,7 @@ export function createApp({
 
       const now = Math.floor(Date.now() / 1000);
       const accessToken = signAccessToken({
+        tokenVersion: ACCESS_TOKEN_VERSION,
         exp: now + ACCESS_TOKEN_TTL_SECONDS,
         profileId,
         hwidHash: createHash("sha256").update(hwid).digest("hex"),

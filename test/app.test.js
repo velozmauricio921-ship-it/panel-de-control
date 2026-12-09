@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash, createHmac } from "node:crypto";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -96,8 +97,10 @@ test("each configured profile validates with its own KeyAuth credentials", async
     const result = await response.json();
     assert.equal(response.status, 200);
     assert.equal(result.success, true);
-    assert.equal(result.expiresIn, 900);
+    assert.equal(result.expiresIn, 90);
     assert.equal(typeof result.accessToken, "string");
+    const tokenBody = JSON.parse(Buffer.from(result.accessToken.split(".")[0], "base64url").toString("utf8"));
+    assert.equal(tokenBody.tokenVersion, 2);
     assert.equal(JSON.stringify(result).includes(profile.keyAuthSecret), false);
     globalThis.accessTokens[profileId] = result.accessToken;
   }
@@ -235,6 +238,17 @@ test("admin manages profiles while KeyAuth secrets remain encrypted and hidden",
   assert.equal(invalidated.status, 401);
 });
 
+test("license validation allows repeated polling from shared IPs", async () => {
+  for (let attempt = 0; attempt < 200; attempt++) {
+    const response = await fetch(`${baseURL}/api/v1/auth/validate`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ profileId: "dm", license: `poll-license-${attempt}`, hwid: deviceID }),
+    });
+    assert.equal(response.status, 200);
+  }
+});
+
 test("package list and downloads require a valid session", async () => {
   const denied = await fetch(`${baseURL}/api/v1/packages`);
   assert.equal(denied.status, 401);
@@ -247,6 +261,19 @@ test("package list and downloads require a valid session", async () => {
   });
   assert.equal(allowed.status, 200);
   assert.deepEqual(await allowed.json(), { packages: [] });
+});
+
+test("legacy 15-minute access tokens are rejected after the token version change", async () => {
+  const body = Buffer.from(JSON.stringify({
+    exp: Math.floor(Date.now() / 1000) + 15 * 60,
+    profileId: "dm",
+    hwidHash: createHash("sha256").update(deviceID).digest("hex"),
+  })).toString("base64url");
+  const signature = createHmac("sha256", authTokenSecret).update(body).digest("base64url");
+  const response = await fetch(`${baseURL}/api/v1/packages`, {
+    headers: { authorization: `Bearer ${body}.${signature}`, "x-device-id": deviceID },
+  });
+  assert.equal(response.status, 401);
 });
 
 test("patch manager can upload and remove supported package files", async () => {
