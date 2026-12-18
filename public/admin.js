@@ -75,7 +75,9 @@ async function loadProfiles() {
     const toggle = document.createElement("button");
     const remove = document.createElement("button");
     label.textContent = profile.label;
-    meta.textContent = `${profile.id} · ${profile.appName} · Versión ${profile.packageCatalog === "high" ? "alta" : "baja"}`;
+    const activeDevices = Number.isInteger(profile.activeDevices) ? profile.activeDevices : 0;
+    const activeLabel = activeDevices === 1 ? "dispositivo activo" : "dispositivos activos";
+    meta.textContent = `${profile.id} · ${profile.appName} · Versión ${profile.packageCatalog === "high" ? "alta" : "baja"} · ${activeDevices} ${activeLabel} (5 min)`;
     state.className = profile.paused ? "profile-status paused" : "profile-status";
     state.textContent = profile.paused ? "Pausado" : "Activo";
     actions.className = "profile-actions";
@@ -237,3 +239,8 @@ profileForm.addEventListener("submit", async (event) => {
     submit.disabled = false;
   }
 });
+
+setInterval(() => {
+  if (currentRole !== "owner" || profileSection.hidden || document.visibilityState !== "visible") return;
+  loadProfiles().catch((error) => setStatus(error.message, true));
+}, 30_000);

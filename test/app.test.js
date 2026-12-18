@@ -117,6 +117,14 @@ test("each configured profile validates with its own KeyAuth credentials", async
     assert.equal(licenseBody.get("ownerid"), profile.ownerId);
     assert.equal(licenseBody.get("hwid"), deviceID);
   }
+  const activeProfilesResponse = await fetch(`${baseURL}/api/v1/admin/profiles`, {
+    headers: { authorization: `Bearer ${adminToken}` },
+  });
+  const activeProfiles = (await activeProfilesResponse.json()).profiles;
+  assert.equal(activeProfilesResponse.status, 200);
+  for (const profileId of Object.keys(authProfiles)) {
+    assert.equal(activeProfiles.find((profile) => profile.id === profileId).activeDevices, 1);
+  }
 });
 
 test("unknown authentication profiles are rejected", async () => {

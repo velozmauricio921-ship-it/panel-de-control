@@ -13,6 +13,7 @@ import multer from "multer";
 const KEYAUTH_URL = "https://keyauth.win/api/1.2/";
 const ACCESS_TOKEN_VERSION = 2;
 const ACCESS_TOKEN_TTL_SECONDS = 90;
+const ACTIVE_DEVICE_WINDOW_MS = 5 * 60 * 1000;
 const MAX_UPLOAD_BYTES = 512 * 1024 * 1024;
 const PACKAGE_ID_PATTERN = /^[0-9a-f-]{36}$/i;
 const PROFILE_ID_PATTERN = /^[a-z0-9][a-z0-9_-]{0,39}$/;
@@ -143,6 +144,33 @@ export function createApp({
   }
   const encryptionKey = createHash("sha256").update(profileEncryptionKey, "utf8").digest();
   let authProfiles;
+  const activeDevices = new Map();
+
+  function recordActiveDevice(profileId, hwid) {
+    if (!profileId || !hwid) return;
+    const now = Date.now();
+    const deviceHash = crypto.createHmac("sha256", authTokenSecret).update(hwid).digest("hex");
+    let devices = activeDevices.get(profileId);
+    if (!devices) {
+      devices = new Map();
+      activeDevices.set(profileId, devices);
+    }
+    devices.set(deviceHash, now);
+    for (const [hash, lastSeen] of devices) {
+      if (now - lastSeen > ACTIVE_DEVICE_WINDOW_MS) devices.delete(hash);
+    }
+  }
+
+  function activeDeviceCount(profileId) {
+    const devices = activeDevices.get(profileId);
+    if (!devices) return 0;
+    const cutoff = Date.now() - ACTIVE_DEVICE_WINDOW_MS;
+    for (const [hash, lastSeen] of devices) {
+      if (lastSeen < cutoff) devices.delete(hash);
+    }
+    if (!devices.size) activeDevices.delete(profileId);
+    return devices.size;
+  }
 
   function persistProfiles(profiles) {
     const temporaryPath = `${profilesPath}.${crypto.randomUUID()}.tmp`;
@@ -254,6 +282,7 @@ export function createApp({
         profileId,
         hwidHash: createHash("sha256").update(hwid).digest("hex"),
       }, authTokenSecret);
+      recordActiveDevice(profileId, hwid);
       const expiryFields = ["expiry", "expires", "expires_at", "expiration", "expirationDate", "expiration_date", "expiresAt", "created", "created_at", "creation", "creation_date", "date", "used", "used_at", "lastlogin", "last_login"];
       const safeInfo = {};
       for (const field of expiryFields) {
@@ -289,6 +318,7 @@ export function createApp({
     if (!payload) {
       return response.status(401).json({ error: "Sesión no válida o vencida." });
     }
+    recordActiveDevice(payload.profileId, request.get("x-device-id"));
     request.packageCatalog = authProfiles[payload.profileId].packageCatalog;
     next();
   }
@@ -379,7 +409,7 @@ export function createApp({
   app.get("/api/v1/admin/profiles", requireAdmin, (_request, response) => {
     response.json({
       profiles: Object.entries(authProfiles)
-        .map(([id, profile]) => ({ id, label: profile.label, appName: profile.appName, ownerId: profile.ownerId, paused: profile.paused, packageCatalog: profile.packageCatalog }))
+        .map(([id, profile]) => ({ id, label: profile.label, appName: profile.appName, ownerId: profile.ownerId, paused: profile.paused, packageCatalog: profile.packageCatalog, activeDevices: activeDeviceCount(id) }))
         .sort((left, right) => left.label.localeCompare(right.label)),
     });
   });
