@@ -333,7 +333,7 @@ test("patch manager can upload and remove supported package files", async () => 
   const lowForm = new FormData();
   lowForm.append("name", "Prueba baja");
   lowForm.append("packageCatalog", "low");
-  lowForm.append("subcategory", "Visuals");
+  lowForm.append("subcategory", "Texturas");
   lowForm.append("file", new Blob(["low-patch-data"]), "demo-low.3105");
   const lowUpload = await fetch(`${baseURL}/api/v1/admin/packages`, {
     method: "POST",
@@ -342,16 +342,51 @@ test("patch manager can upload and remove supported package files", async () => 
   });
   assert.equal(lowUpload.status, 201);
   const { package: lowItem } = await lowUpload.json();
-  assert.equal(lowItem.subcategory, "Visuals");
+  assert.equal(lowItem.subcategory, "Texturas");
+
+  const legacyVisualsForm = new FormData();
+  legacyVisualsForm.append("name", "Visual heredado");
+  legacyVisualsForm.append("packageCatalog", "low");
+  legacyVisualsForm.append("subcategory", "Visuals");
+  legacyVisualsForm.append("file", new Blob(["legacy-visual-data"]), "legacy.3105");
+  const legacyVisualsUpload = await fetch(`${baseURL}/api/v1/admin/packages`, {
+    method: "POST",
+    headers: { authorization: `Bearer ${patchManagerToken}` },
+    body: legacyVisualsForm,
+  });
+  assert.equal(legacyVisualsUpload.status, 201);
+  const { package: legacyVisualsItem } = await legacyVisualsUpload.json();
+  assert.equal(legacyVisualsItem.subcategory, "Texturas");
   const lowListing = await fetch(`${baseURL}/api/v1/packages`, {
     headers: { authorization: `Bearer ${globalThis.accessTokens.gian}`, "x-device-id": deviceID },
   });
-  assert.equal((await lowListing.json()).packages.length, 1);
+  assert.equal((await lowListing.json()).packages.length, 2);
   const lowDownload = await fetch(`${baseURL}/api/v1/packages/${lowItem.id}/download`, {
     headers: { authorization: `Bearer ${globalThis.accessTokens.gian}`, "x-device-id": deviceID },
   });
   assert.equal(lowDownload.status, 200);
   assert.equal(await lowDownload.text(), "low-patch-data");
+
+  const holosForm = new FormData();
+  holosForm.append("name", "Holo personalizado");
+  holosForm.append("packageCatalog", "high");
+  holosForm.append("subcategory", "Holos");
+  holosForm.append("file", new Blob(["holo-patch-data"]), "demo-holo.dm");
+  const holosUpload = await fetch(`${baseURL}/api/v1/admin/packages`, {
+    method: "POST",
+    headers: { authorization: `Bearer ${patchManagerToken}` },
+    body: holosForm,
+  });
+  assert.equal(holosUpload.status, 201);
+  const { package: holosItem } = await holosUpload.json();
+  assert.equal(holosItem.subcategory, "Holos");
+  const highListing = await fetch(`${baseURL}/api/v1/packages`, {
+    headers: { authorization: `Bearer ${globalThis.accessTokens.dm}`, "x-device-id": deviceID },
+  });
+  const highPackages = (await highListing.json()).packages;
+  assert.equal(highPackages.length, 2);
+  assert.equal(highPackages.find((item) => item.id === holosItem.id).subcategory, "Holos");
+
   const invalidLowForm = new FormData();
   invalidLowForm.append("name", "Formato incompatible");
   invalidLowForm.append("packageCatalog", "low");
@@ -366,9 +401,9 @@ test("patch manager can upload and remove supported package files", async () => 
   const crossCatalogList = await fetch(`${baseURL}/api/v1/packages`, {
     headers: { authorization: `Bearer ${globalThis.accessTokens.dm}`, "x-device-id": deviceID },
   });
-  assert.equal((await crossCatalogList.json()).packages.length, 1);
+  assert.equal((await crossCatalogList.json()).packages.length, 2);
 
-  for (const uploadedItem of [item, lowItem]) {
+  for (const uploadedItem of [item, lowItem, legacyVisualsItem, holosItem]) {
     const deleted = await fetch(`${baseURL}/api/v1/admin/packages/${uploadedItem.id}`, {
       method: "DELETE",
       headers: { authorization: `Bearer ${patchManagerToken}` },

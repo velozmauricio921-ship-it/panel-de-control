@@ -72,7 +72,7 @@ Los datos se guardan en `auth-profiles.enc` con cifrado AES-256-GCM. Mantener el
 
 ## Catalogos de parches
 
-El panel tiene secciones **Version alta** y **Version baja** y, dentro de cada una, las carpetas **Aim** y **Visuals**. Sube cada archivo en su version y carpeta correspondiente; el servidor guarda ambas categorias y solo entrega la version asignada al perfil. La app coloca los `.3105` descargados en su caché escribible `Preloaded/Free Fire/Aim` o `Preloaded/Free Fire/Visuals`, que aparece como filtros dentro de **Patches**. DM y Dariel usan alta; GIAN, GUSZ y TREM BALA usan baja. Para las apps 3105 de version baja usa `.3105`; el servidor rechaza `.dm` en ese catalogo. El gestor con `PATCH_MANAGER_TOKEN` puede subir y eliminar archivos en ambas versiones y carpetas, pero no administrar perfiles.
+El panel tiene secciones **Version alta** y **Version baja** y, dentro de cada una, las categorias **Aim**, **Holos** y **Texturas**. Sube cada archivo en su version y categoria correspondiente; el servidor guarda la categoria y solo entrega la version asignada al perfil. La app muestra esas categorias en las pestañas **External** (Aim), **Holos** y **Texturas**. Los paquetes antiguos marcados como `Visuals` se conservan y se muestran como **Texturas**. DM y Dariel usan alta; GIAN, GUSZ y TREM BALA usan baja. Para las apps 3105 de version baja usa `.3105`; el servidor rechaza `.dm` en ese catalogo. El gestor con `PATCH_MANAGER_TOKEN` puede subir y eliminar archivos en ambas versiones y categorias, pero no administrar perfiles.
 
 - Formatos aceptados: `.dm` y `.3105` en version alta; solo `.3105` en version baja.
 - Tamano maximo actual: 512 MB.

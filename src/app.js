@@ -16,6 +16,7 @@ const ACCESS_TOKEN_TTL_SECONDS = 90;
 const MAX_UPLOAD_BYTES = 512 * 1024 * 1024;
 const PACKAGE_ID_PATTERN = /^[0-9a-f-]{36}$/i;
 const PROFILE_ID_PATTERN = /^[a-z0-9][a-z0-9_-]{0,39}$/;
+const PATCH_SUBCATEGORIES = new Set(["Aim", "Holos", "Texturas"]);
 const PUBLIC_DIR = fileURLToPath(new URL("../public", import.meta.url));
 
 function constantTimeEqual(left, right) {
@@ -71,6 +72,11 @@ function safeDisplayName(value, fallback) {
 
 function defaultPackageCatalog(profileId) {
   return profileId === "dm" || profileId === "dariel" ? "high" : "low";
+}
+
+function normalizePatchSubcategory(value) {
+  if (PATCH_SUBCATEGORIES.has(value)) return value;
+  return value === "Visuals" ? "Texturas" : "Aim";
 }
 
 function normalizeProfile(profile, fallbackCatalog = "low") {
@@ -317,7 +323,7 @@ export function createApp({
       try {
         const metadata = JSON.parse(await fsp.readFile(path.join(packagesDir, entry.name), "utf8"));
         const catalog = metadata.packageCatalog === "low" ? "low" : "high";
-        const subcategory = metadata.subcategory === "Visuals" ? "Visuals" : "Aim";
+        const subcategory = normalizePatchSubcategory(metadata.subcategory);
         if (packageCatalog && catalog !== packageCatalog) continue;
         const filePath = path.join(packagesDir, `${id}${metadata.extension}`);
         const stat = await fsp.stat(filePath);
@@ -435,14 +441,15 @@ export function createApp({
   app.post("/api/v1/admin/packages", requirePackageManager, upload.single("file"), async (request, response, next) => {
     if (!request.file) return response.status(400).json({ error: "Selecciona un archivo .dm o .3105." });
     const packageCatalog = request.body?.packageCatalog;
-    const subcategory = request.body?.subcategory;
+    const requestedSubcategory = request.body?.subcategory;
+    const subcategory = normalizePatchSubcategory(requestedSubcategory);
     if (packageCatalog !== "high" && packageCatalog !== "low") {
       await fsp.rm(request.file.path, { force: true }).catch(() => {});
       return response.status(400).json({ error: "Selecciona el catálogo de versión alta o baja." });
     }
-    if (subcategory !== "Aim" && subcategory !== "Visuals") {
+    if (!PATCH_SUBCATEGORIES.has(requestedSubcategory) && requestedSubcategory !== "Visuals") {
       await fsp.rm(request.file.path, { force: true }).catch(() => {});
-      return response.status(400).json({ error: "Selecciona Aim o Visuals como subcategoría." });
+      return response.status(400).json({ error: "Selecciona Aim, Holos o Texturas como subcategoría." });
     }
     const id = crypto.randomUUID();
     const extension = path.extname(request.file.originalname).toLowerCase();
