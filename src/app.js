@@ -139,6 +139,7 @@ export function createApp({
   const root = path.resolve(dataDir);
   const packagesDir = path.join(root, "packages");
   const bannersDir = path.join(root, "banners");
+  const cardBackgroundsDir = path.join(root, "card-backgrounds");
   const uploadsDir = path.join(root, "uploads");
   const profilesPath = path.join(root, "auth-profiles.enc");
   if (typeof profileEncryptionKey !== "string" || profileEncryptionKey.length < 32) {
@@ -207,6 +208,7 @@ export function createApp({
 
   fs.mkdirSync(packagesDir, { recursive: true });
   fs.mkdirSync(bannersDir, { recursive: true });
+  fs.mkdirSync(cardBackgroundsDir, { recursive: true });
   fs.mkdirSync(uploadsDir, { recursive: true });
   if (fs.existsSync(profilesPath)) {
     try {
@@ -424,6 +426,20 @@ export function createApp({
     }
   });
 
+  app.get("/api/v1/packages/card-background", requireAccess, async (request, response, next) => {
+    const filePath = path.join(cardBackgroundsDir, `${request.profileId}.gif`);
+    try {
+      await fsp.access(filePath, fs.constants.R_OK);
+      response.setHeader("Content-Type", "image/gif");
+      response.setHeader("Cache-Control", "no-store");
+      response.setHeader("X-Content-Type-Options", "nosniff");
+      response.sendFile(filePath, (error) => { if (error && !response.headersSent) next(error); });
+    } catch (error) {
+      if (error.code === "ENOENT") return response.status(404).json({ error: "No hay un GIF de tarjetas para este perfil." });
+      next(error);
+    }
+  });
+
   app.get("/api/v1/admin/session", requirePackageManager, (request, response) => {
     response.json({ role: getAdminRole(request) });
   });
@@ -561,6 +577,34 @@ export function createApp({
       if (!validGif) return response.status(415).json({ error: "El archivo no contiene una imagen GIF válida." });
 
       const destination = path.join(bannersDir, `${profileId}.gif`);
+      const temporaryPath = `${destination}.${crypto.randomUUID()}.tmp`;
+      await fsp.rename(request.file.path, temporaryPath);
+      await fsp.rename(temporaryPath, destination);
+      return response.status(201).json({ profileId, size: request.file.size });
+    } catch (error) {
+      next(error);
+    } finally {
+      await fsp.rm(request.file.path, { force: true }).catch(() => {});
+    }
+  });
+
+  app.post("/api/v1/admin/profiles/:id/card-background", requireAdmin, uploadBanner.single("file"), async (request, response, next) => {
+    const profileId = request.params.id.toLowerCase();
+    if (!PROFILE_ID_PATTERN.test(profileId) || !Object.hasOwn(authProfiles, profileId)) {
+      if (request.file) await fsp.rm(request.file.path, { force: true }).catch(() => {});
+      return response.status(404).json({ error: "Perfil no encontrado." });
+    }
+    if (!request.file) return response.status(400).json({ error: "Selecciona un GIF." });
+
+    try {
+      const signature = await fsp.open(request.file.path, "r");
+      const header = Buffer.alloc(6);
+      const { bytesRead } = await signature.read(header, 0, header.length, 0);
+      await signature.close();
+      const validGif = bytesRead === 6 && (header.toString("ascii") === "GIF87a" || header.toString("ascii") === "GIF89a");
+      if (!validGif) return response.status(415).json({ error: "El archivo no contiene una imagen GIF válida." });
+
+      const destination = path.join(cardBackgroundsDir, `${profileId}.gif`);
       const temporaryPath = `${destination}.${crypto.randomUUID()}.tmp`;
       await fsp.rename(request.file.path, temporaryPath);
       await fsp.rename(temporaryPath, destination);

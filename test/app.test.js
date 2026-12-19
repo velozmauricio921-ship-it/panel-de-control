@@ -522,6 +522,35 @@ test("profile GIF uploads replace the previous banner and stay private", async (
   });
   assert.equal(otherProfile.status, 404);
 
+  const cardGif = Buffer.concat([Buffer.from("GIF89a"), Buffer.from("card-background-one")]);
+  const cardForm = new FormData();
+  cardForm.append("file", new Blob([cardGif]), "cards.gif");
+  const managerCardUpload = await fetch(`${baseURL}/api/v1/admin/profiles/dm/card-background`, {
+    method: "POST",
+    headers: { authorization: `Bearer ${patchManagerToken}` },
+    body: cardForm,
+  });
+  assert.equal(managerCardUpload.status, 403);
+  const cardUpload = await fetch(`${baseURL}/api/v1/admin/profiles/dm/card-background`, {
+    method: "POST",
+    headers: { authorization: `Bearer ${adminToken}` },
+    body: cardForm,
+  });
+  assert.equal(cardUpload.status, 201);
+  const cardDownload = await fetch(`${baseURL}/api/v1/packages/card-background`, {
+    headers: { authorization: `Bearer ${globalThis.accessTokens.dm}`, "x-device-id": deviceID },
+  });
+  assert.equal(cardDownload.status, 200);
+  assert.deepEqual(Buffer.from(await cardDownload.arrayBuffer()), cardGif);
+  const cardHidden = await fetch(`${baseURL}/api/v1/packages/card-background`, {
+    headers: { authorization: `Bearer ${globalThis.accessTokens.dariel}`, "x-device-id": deviceID },
+  });
+  assert.equal(cardHidden.status, 404);
+  const unchangedMainBanner = await fetch(`${baseURL}/api/v1/packages/banner`, {
+    headers: { authorization: `Bearer ${globalThis.accessTokens.dm}`, "x-device-id": deviceID },
+  });
+  assert.deepEqual(Buffer.from(await unchangedMainBanner.arrayBuffer()), second);
+
   const invalid = new FormData();
   invalid.append("file", new Blob(["not-a-gif"]), "banner.gif");
   const invalidUpload = await fetch(`${baseURL}/api/v1/admin/profiles/dm/banner`, {

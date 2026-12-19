@@ -13,6 +13,8 @@ const packageProfile = document.querySelector("#package-profile");
 const packageList = document.querySelector("#packages");
 const bannerForm = document.querySelector("#banner-form");
 const bannerProfile = document.querySelector("#banner-profile");
+const cardBackgroundForm = document.querySelector("#card-background-form");
+const cardBackgroundProfile = document.querySelector("#card-background-profile");
 let editingProfileId = null;
 let currentRole = null;
 
@@ -251,7 +253,11 @@ async function loadPackageTargets() {
   const response = await fetch("/api/v1/admin/package-targets", { headers: headers() });
   const result = await response.json().catch(() => ({}));
   if (!response.ok) throw new Error(result.error || "No se pudieron cargar los IDs de IPA.");
-  for (const [select, placeholder] of [[packageProfile, "Selecciona un ID de IPA"], [bannerProfile, "Selecciona un ID de IPA"]]) {
+  for (const [select, placeholder] of [
+    [packageProfile, "Selecciona un ID de IPA"],
+    [bannerProfile, "Selecciona un ID de IPA"],
+    [cardBackgroundProfile, "Selecciona un ID de IPA"],
+  ]) {
     const previous = select.value;
     select.replaceChildren(new Option(placeholder, ""));
     for (const profile of result.profiles) {
@@ -333,6 +339,29 @@ bannerForm.addEventListener("submit", async (event) => {
     bannerForm.reset();
     bannerProfile.value = profileId;
     setStatus(`GIF actualizado para ${profileId}.`);
+  } catch (error) {
+    setStatus(error.message, true);
+  } finally {
+    submit.disabled = false;
+  }
+});
+
+cardBackgroundForm.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const submit = cardBackgroundForm.querySelector("button[type=submit]");
+  const profileId = cardBackgroundProfile.value;
+  submit.disabled = true;
+  try {
+    const response = await fetch(`/api/v1/admin/profiles/${encodeURIComponent(profileId)}/card-background`, {
+      method: "POST",
+      headers: headers(),
+      body: new FormData(cardBackgroundForm),
+    });
+    const result = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(result.error || "No se pudo reemplazar el GIF de las tarjetas.");
+    cardBackgroundForm.reset();
+    cardBackgroundProfile.value = profileId;
+    setStatus(`GIF de tarjetas actualizado para ${profileId}.`);
   } catch (error) {
     setStatus(error.message, true);
   } finally {

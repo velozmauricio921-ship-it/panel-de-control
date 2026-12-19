@@ -81,4 +81,14 @@
           <button type="submit">Reemplazar GIF de esta IPA</button>
         </form>
         <p class="hint">El nuevo GIF sustituye al anterior para ese ID y se descargará en la IPA al actualizar su catálogo.</p>
+      <form id="card-background-form" class="upload-form">
+        <label for="card-background-profile">IPA de destino para el GIF de las tarjetas</label>
+        <select id="card-background-profile" name="profileId" required>
+          <option value="">Selecciona un ID de IPA</option>
+        </select>
+        <label for="card-background-file">Nuevo GIF de fondo de los patches</label>
+        <input id="card-background-file" name="file" type="file" accept=".gif,image/gif" required>
+        <button type="submit">Reemplazar GIF de tarjetas</button>
+      </form>
+      <p class="hint">Este GIF se usa detrás de cada tarjeta Aim, Holos y Texturas. El cambio reemplaza el anterior para ese ID.</p>
       </section>

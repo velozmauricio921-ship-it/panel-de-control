@@ -34,7 +34,8 @@ On first startup, complete legacy KeyAuth environment triplets can be migrated i
 - `POST /api/v1/auth/validate` with `{ "profileId": "dm", "license": "...", "hwid": "..." }` validates through that profile's KeyAuth app and returns a short-lived bearer token.
 - `GET /api/v1/packages` lists packages assigned to the authenticated profile ID; requires that bearer token. Legacy packages without a profile ID keep their old high/low visibility rules.
 - `GET /api/v1/packages/:id/download` downloads one package; requires that bearer token.
-- `GET /api/v1/packages/banner` downloads the GIF assigned to the authenticated profile ID; requires that bearer token.
+- `GET /api/v1/packages/banner` downloads the main category hero GIF assigned to the authenticated profile ID; requires that bearer token.
+- `GET /api/v1/packages/card-background` downloads the patch-card GIF assigned to the authenticated profile ID; requires that bearer token.
 - `GET /api/v1/admin/session` identifies the authenticated admin role; requires either admin token.
 - `GET /api/v1/admin/profiles` lists profile IDs and non-secret metadata; requires the full admin token.
 - `GET /api/v1/admin/package-targets` lists only profile IDs, labels and paused state for package assignment; requires either admin token.
@@ -43,7 +44,8 @@ On first startup, complete legacy KeyAuth environment triplets can be migrated i
 - `POST /api/v1/admin/packages` uploads one `.dm` or `.3105` multipart field named `file`; multipart fields `profileId` (an existing IPA ID) and `subcategory` (`Aim`, `Holos` or `Texturas`) are required. Requires either admin token. Optional `name` controls its display name.
 - `GET /api/v1/admin/packages/:id/download` downloads the stored original package; requires either admin token.
 - `PATCH /api/v1/admin/packages/:id` changes its `subcategory` to `Aim`, `Holos` or `Texturas` without re-uploading the file; requires either admin token.
-- `POST /api/v1/admin/profiles/:id/banner` replaces the GIF for that IPA ID; multipart field `file` must be a GIF no larger than 20 MB. Requires the full admin token.
+- `POST /api/v1/admin/profiles/:id/banner` replaces the main category hero GIF for that IPA ID; multipart field `file` must be a GIF no larger than 20 MB. Requires the full admin token.
+- `POST /api/v1/admin/profiles/:id/card-background` replaces the GIF used behind patch cards; multipart field `file` must be a GIF no larger than 20 MB. Requires the full admin token.
 - `DELETE /api/v1/admin/packages/:id` removes a package; requires either admin token.
 - `/admin` is the upload page. The admin token is only held in the page memory and sent over HTTPS.
 
