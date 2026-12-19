@@ -65,6 +65,11 @@
             <option value="Holos">Holos</option>
             <option value="Texturas">Texturas</option>
           </select>
+          <div id="package-image-field" hidden>
+            <label for="package-image">Foto del patch (PNG, JPEG o WebP, máximo 8 MB)</label>
+            <input id="package-image" name="image" type="file" accept="image/png,image/jpeg,image/webp">
+            <p class="hint">Obligatoria para Holos y Texturas. Si no se requiere foto, la app usa el GIF del perfil.</p>
+          </div>
           <button type="submit">Subir para esta IPA</button>
         </form>
         <ul id="packages" aria-live="polite"></ul>

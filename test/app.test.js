@@ -14,6 +14,7 @@ const adminToken = "test-admin-token-with-sufficient-length";
 const patchManagerToken = "test-patch-manager-token-with-sufficient-length";
 const authTokenSecret = "test-auth-token-secret-at-least-thirty-two-characters";
 const deviceID = "device-test";
+const testPngImage = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00]);
 const authProfiles = {
   dm: { label: "DM", appName: "BAIJ STORE DM", ownerId: "owner-dm", keyAuthSecret: "secret-dm-never-return-this" },
   dariel: { label: "Dariel", appName: "BAIJ STORE Dariel", ownerId: "owner-dariel", keyAuthSecret: "secret-dariel-never-return-this" },
@@ -296,6 +297,7 @@ test("patch manager can upload and remove supported package files", async () => 
   uploadForm.append("profileId", "dm");
   uploadForm.append("subcategory", "Aim");
   uploadForm.append("file", new Blob(["patch-data"]), "demo.dm");
+  uploadForm.append("image", new Blob([testPngImage], { type: "image/png" }), "preview.png");
   const uploaded = await fetch(`${baseURL}/api/v1/admin/packages`, {
     method: "POST",
     headers: { authorization: `Bearer ${patchManagerToken}` },
@@ -305,6 +307,8 @@ test("patch manager can upload and remove supported package files", async () => 
   const { package: item } = await uploaded.json();
   assert.equal(item.name, "Prueba segura");
   assert.equal(item.extension, ".dm");
+  assert.equal(item.imageExtension, ".png");
+  assert.equal(item.imageUrl, `/api/v1/packages/${item.id}/image`);
   assert.equal(item.sha256, "50d39ba6ed2bd5b854b405fcc2189e9f5f9fbe637f107a7cf31408207d5f6499");
 
   const deniedAdminDownload = await fetch(`${baseURL}/api/v1/admin/packages/${item.id}/download`);
@@ -339,7 +343,9 @@ test("patch manager can upload and remove supported package files", async () => 
   const listing = await fetch(`${baseURL}/api/v1/packages`, {
     headers: { authorization: `Bearer ${globalThis.accessTokens.dm}`, "x-device-id": deviceID },
   });
-  assert.equal((await listing.json()).packages.length, 1);
+  const listedPackages = (await listing.json()).packages;
+  assert.equal(listedPackages.length, 1);
+  assert.equal(listedPackages[0].imageUrl, `/api/v1/packages/${item.id}/image`);
   const otherProfileListing = await fetch(`${baseURL}/api/v1/packages`, {
     headers: { authorization: `Bearer ${globalThis.accessTokens.dariel}`, "x-device-id": deviceID },
   });
@@ -349,6 +355,16 @@ test("patch manager can upload and remove supported package files", async () => 
   });
   assert.equal(download.status, 200);
   assert.equal(await download.text(), "patch-data");
+  const imageDownload = await fetch(`${baseURL}/api/v1/packages/${item.id}/image`, {
+    headers: { authorization: `Bearer ${globalThis.accessTokens.dm}`, "x-device-id": deviceID },
+  });
+  assert.equal(imageDownload.status, 200);
+  assert.equal(imageDownload.headers.get("content-type"), "image/png");
+  assert.deepEqual(Buffer.from(await imageDownload.arrayBuffer()), testPngImage);
+  const crossProfileImage = await fetch(`${baseURL}/api/v1/packages/${item.id}/image`, {
+    headers: { authorization: `Bearer ${globalThis.accessTokens.dariel}`, "x-device-id": deviceID },
+  });
+  assert.equal(crossProfileImage.status, 404);
   const newProfile = await fetch(`${baseURL}/api/v1/admin/profiles/gian`, {
     method: "PUT",
     headers: { authorization: `Bearer ${adminToken}`, "content-type": "application/json" },
@@ -372,6 +388,7 @@ test("patch manager can upload and remove supported package files", async () => 
   lowForm.append("profileId", "gian");
   lowForm.append("subcategory", "Texturas");
   lowForm.append("file", new Blob(["low-patch-data"]), "demo-low.3105");
+  lowForm.append("image", new Blob([testPngImage], { type: "image/png" }), "texture.png");
   const lowUpload = await fetch(`${baseURL}/api/v1/admin/packages`, {
     method: "POST",
     headers: { authorization: `Bearer ${patchManagerToken}` },
@@ -387,6 +404,7 @@ test("patch manager can upload and remove supported package files", async () => 
   legacyVisualsForm.append("profileId", "gian");
   legacyVisualsForm.append("subcategory", "Visuals");
   legacyVisualsForm.append("file", new Blob(["legacy-visual-data"]), "legacy.3105");
+  legacyVisualsForm.append("image", new Blob([testPngImage], { type: "image/png" }), "legacy.png");
   const legacyVisualsUpload = await fetch(`${baseURL}/api/v1/admin/packages`, {
     method: "POST",
     headers: { authorization: `Bearer ${patchManagerToken}` },
@@ -432,6 +450,7 @@ test("patch manager can upload and remove supported package files", async () => 
   holosForm.append("profileId", "dm");
   holosForm.append("subcategory", "Holos");
   holosForm.append("file", new Blob(["holo-patch-data"]), "demo-holo.dm");
+  holosForm.append("image", new Blob([testPngImage], { type: "image/png" }), "holo.png");
   const holosUpload = await fetch(`${baseURL}/api/v1/admin/packages`, {
     method: "POST",
     headers: { authorization: `Bearer ${patchManagerToken}` },
@@ -440,12 +459,38 @@ test("patch manager can upload and remove supported package files", async () => 
   assert.equal(holosUpload.status, 201);
   const { package: holosItem } = await holosUpload.json();
   assert.equal(holosItem.subcategory, "Holos");
+  assert.equal(holosItem.imageExtension, ".png");
   const dmListing = await fetch(`${baseURL}/api/v1/packages`, {
     headers: { authorization: `Bearer ${globalThis.accessTokens.dm}`, "x-device-id": deviceID },
   });
   const dmPackages = (await dmListing.json()).packages;
   assert.equal(dmPackages.length, 2);
   assert.equal(dmPackages.find((item) => item.id === holosItem.id).subcategory, "Holos");
+
+  const missingImageForm = new FormData();
+  missingImageForm.append("name", "Holo sin foto");
+  missingImageForm.append("profileId", "dm");
+  missingImageForm.append("subcategory", "Holos");
+  missingImageForm.append("file", new Blob(["holo-no-image"]), "no-image.dm");
+  const missingImageUpload = await fetch(`${baseURL}/api/v1/admin/packages`, {
+    method: "POST",
+    headers: { authorization: `Bearer ${patchManagerToken}` },
+    body: missingImageForm,
+  });
+  assert.equal(missingImageUpload.status, 400);
+
+  const invalidImageForm = new FormData();
+  invalidImageForm.append("name", "Textura con foto inválida");
+  invalidImageForm.append("profileId", "dm");
+  invalidImageForm.append("subcategory", "Texturas");
+  invalidImageForm.append("file", new Blob(["texture-data"]), "texture.dm");
+  invalidImageForm.append("image", new Blob(["not-an-image"]), "fake.png");
+  const invalidImageUpload = await fetch(`${baseURL}/api/v1/admin/packages`, {
+    method: "POST",
+    headers: { authorization: `Bearer ${patchManagerToken}` },
+    body: invalidImageForm,
+  });
+  assert.equal(invalidImageUpload.status, 415);
 
   const invalidProfileForm = new FormData();
   invalidProfileForm.append("name", "Perfil inexistente");
@@ -483,6 +528,7 @@ test("patch manager can upload and remove supported package files", async () => 
     });
     assert.equal(deleted.status, 204);
   }
+  await assert.rejects(fs.access(path.join(dataDir, "packages", `${item.id}.png`)), { code: "ENOENT" });
 });
 
 test("profile GIF uploads replace the previous banner and stay private", async () => {

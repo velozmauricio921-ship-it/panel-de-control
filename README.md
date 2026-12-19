@@ -25,7 +25,7 @@ Create one Railway service from this directory and attach a persistent Volume mo
 
 Generate the HTTPS domain and set the public `WQ_AUTH_API_URL` repository variable in each IPA repository (DM, Dariel, GIAN, GUSZ and TREM BALA). The workflows ask for `auth_profile_id` when run; use the matching ID configured in the admin page.
 
-At `/admin`, add each profile with its ID, label, exact KeyAuth App Name, Owner ID and secret. The secret is encrypted at rest and never returned to the page. Upload each `.dm` or `.3105` file by selecting the IPA profile ID and category. The GIF section replaces the single banner associated with the selected profile; the IPA downloads it with its authenticated session and caches it privately. Uploading a new GIF replaces the previous server copy, and the next IPA refresh displays the new one. To add another IPA, create a profile and use its ID as the build input, without editing source code.
+At `/admin`, add each profile with its ID, label, exact KeyAuth App Name, Owner ID and secret. The secret is encrypted at rest and never returned to the page. Upload each `.dm` or `.3105` file by selecting the IPA profile ID and category. Holos and Texturas require a PNG, JPEG or WebP photo (up to 8 MB) in the same form; Aim does not. The IPA downloads each photo through its authenticated session and caches it privately. A package photo appears behind its card text area; packages without one use the profile GIF. The GIF section still replaces the shared card-background fallback and the main category hero. To add another IPA, create a profile and use its ID as the build input, without editing source code.
 
 On first startup, complete legacy KeyAuth environment triplets can be migrated into the encrypted profile store. After verifying the profiles appear in `/admin`, remove those legacy KeyAuth variables from Railway. Do not lose or change `PROFILE_ENCRYPTION_KEY` without first securely migrating the encrypted profile store.
 
@@ -34,6 +34,8 @@ On first startup, complete legacy KeyAuth environment triplets can be migrated i
 - `POST /api/v1/auth/validate` with `{ "profileId": "dm", "license": "...", "hwid": "..." }` validates through that profile's KeyAuth app and returns a short-lived bearer token.
 - `GET /api/v1/packages` lists packages assigned to the authenticated profile ID; requires that bearer token. Legacy packages without a profile ID keep their old high/low visibility rules.
 - `GET /api/v1/packages/:id/download` downloads one package; requires that bearer token.
+- `GET /api/v1/packages/:id/download` downloads one package; requires that bearer token.
+- `GET /api/v1/packages/:id/image` downloads that package's optional PNG, JPEG or WebP photo; it is restricted to the assigned IPA profile and requires that bearer token.
 - `GET /api/v1/packages/banner` downloads the main category hero GIF assigned to the authenticated profile ID; requires that bearer token.
 - `GET /api/v1/packages/card-background` downloads the patch-card GIF assigned to the authenticated profile ID; requires that bearer token.
 - `GET /api/v1/admin/session` identifies the authenticated admin role; requires either admin token.
@@ -42,6 +44,7 @@ On first startup, complete legacy KeyAuth environment triplets can be migrated i
 - `PUT /api/v1/admin/profiles/:id` creates or updates an encrypted KeyAuth profile; requires the admin token. On update, an empty secret keeps the existing one.
 - `DELETE /api/v1/admin/profiles/:id` removes a KeyAuth profile; requires the admin token.
 - `POST /api/v1/admin/packages` uploads one `.dm` or `.3105` multipart field named `file`; multipart fields `profileId` (an existing IPA ID) and `subcategory` (`Aim`, `Holos` or `Texturas`) are required. Requires either admin token. Optional `name` controls its display name.
+- `POST /api/v1/admin/packages` uploads one `.dm` or `.3105` multipart field named `file`; multipart fields `profileId` (an existing IPA ID) and `subcategory` (`Aim`, `Holos` or `Texturas`) are required. Holos/Texturas also require an `image` field containing a valid PNG, JPEG or WebP up to 8 MB. Requires either admin token. Optional `name` controls its display name.
 - `GET /api/v1/admin/packages/:id/download` downloads the stored original package; requires either admin token.
 - `PATCH /api/v1/admin/packages/:id` changes its `subcategory` to `Aim`, `Holos` or `Texturas` without re-uploading the file; requires either admin token.
 - `POST /api/v1/admin/profiles/:id/banner` replaces the main category hero GIF for that IPA ID; multipart field `file` must be a GIF no larger than 20 MB. Requires the full admin token.

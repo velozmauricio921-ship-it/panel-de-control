@@ -10,6 +10,9 @@ const profileSection = document.querySelector("#profile-management");
 const bannerSection = document.querySelector("#banner-management");
 const packageForm = document.querySelector("#package-upload-form");
 const packageProfile = document.querySelector("#package-profile");
+const packageSubcategory = document.querySelector("#package-subcategory");
+const packageImageField = document.querySelector("#package-image-field");
+const packageImage = document.querySelector("#package-image");
 const packageList = document.querySelector("#packages");
 const bannerForm = document.querySelector("#banner-form");
 const bannerProfile = document.querySelector("#banner-profile");
@@ -17,6 +20,13 @@ const cardBackgroundForm = document.querySelector("#card-background-form");
 const cardBackgroundProfile = document.querySelector("#card-background-profile");
 let editingProfileId = null;
 let currentRole = null;
+
+function updatePackageImageRequirement() {
+  const required = packageSubcategory.value === "Holos" || packageSubcategory.value === "Texturas";
+  packageImageField.hidden = !required;
+  packageImage.required = required;
+  if (!required) packageImage.value = "";
+}
 
 function setStatus(message, bad = false) {
   statusLine.textContent = message;
@@ -313,6 +323,7 @@ packageForm.addEventListener("submit", async (event) => {
     const result = await response.json().catch(() => ({}));
     if (!response.ok) throw new Error(result.error || "No se pudo subir el archivo.");
     packageForm.reset();
+    updatePackageImageRequirement();
     packageProfile.value = profileId;
     setStatus(`Paquete publicado para ${profileId}.`);
     await loadPackages(profileId);
@@ -322,6 +333,9 @@ packageForm.addEventListener("submit", async (event) => {
     submit.disabled = false;
   }
 });
+
+packageSubcategory.addEventListener("change", updatePackageImageRequirement);
+updatePackageImageRequirement();
 
 bannerForm.addEventListener("submit", async (event) => {
   event.preventDefault();

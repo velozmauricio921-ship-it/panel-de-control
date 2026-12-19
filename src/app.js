@@ -16,9 +16,11 @@ const ACCESS_TOKEN_TTL_SECONDS = 90;
 const ACTIVE_DEVICE_WINDOW_MS = 5 * 60 * 1000;
 const MAX_UPLOAD_BYTES = 512 * 1024 * 1024;
 const MAX_BANNER_BYTES = 20 * 1024 * 1024;
+const MAX_PACKAGE_IMAGE_BYTES = 8 * 1024 * 1024;
 const PACKAGE_ID_PATTERN = /^[0-9a-f-]{36}$/i;
 const PROFILE_ID_PATTERN = /^[a-z0-9][a-z0-9_-]{0,39}$/;
 const PATCH_SUBCATEGORIES = new Set(["Aim", "Holos", "Texturas"]);
+const PACKAGE_IMAGE_EXTENSIONS = new Set([".jpg", ".jpeg", ".png", ".webp"]);
 const PUBLIC_DIR = fileURLToPath(new URL("../public", import.meta.url));
 
 function constantTimeEqual(left, right) {
@@ -79,6 +81,24 @@ function defaultPackageCatalog(profileId) {
 function normalizePatchSubcategory(value) {
   if (PATCH_SUBCATEGORIES.has(value)) return value;
   return value === "Visuals" ? "Texturas" : "Aim";
+}
+
+async function detectPackageImageExtension(filePath) {
+  const file = await fsp.open(filePath, "r");
+  try {
+    const header = Buffer.alloc(12);
+    const { bytesRead } = await file.read(header, 0, header.length, 0);
+    if (bytesRead >= 8 && header.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) return ".png";
+    if (bytesRead >= 3 && header[0] === 0xff && header[1] === 0xd8 && header[2] === 0xff) return ".jpg";
+    if (bytesRead >= 12 && header.toString("ascii", 0, 4) === "RIFF" && header.toString("ascii", 8, 12) === "WEBP") return ".webp";
+    return null;
+  } finally {
+    await file.close();
+  }
+}
+
+function packageImageContentType(extension) {
+  return ({ ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png", ".webp": "image/webp" })[extension] || null;
 }
 
 function normalizeProfile(profile, fallbackCatalog = "low") {
@@ -205,6 +225,24 @@ export function createApp({
       callback(null, true);
     },
   });
+  const uploadPackage = multer({
+    dest: uploadsDir,
+    limits: { fileSize: MAX_UPLOAD_BYTES, files: 2 },
+    fileFilter: (_request, file, callback) => {
+      const extension = path.extname(file.originalname).toLowerCase();
+      if (file.fieldname === "file" && (extension === ".dm" || extension === ".3105")) {
+        callback(null, true);
+        return;
+      }
+      if (file.fieldname === "image" && PACKAGE_IMAGE_EXTENSIONS.has(extension)) {
+        callback(null, true);
+        return;
+      }
+      callback(new Error(file.fieldname === "image"
+        ? "Only .jpg, .jpeg, .png and .webp images are accepted"
+        : "Only .dm and .3105 files are accepted"));
+    },
+  }).fields([{ name: "file", maxCount: 1 }, { name: "image", maxCount: 1 }]);
 
   fs.mkdirSync(packagesDir, { recursive: true });
   fs.mkdirSync(bannersDir, { recursive: true });
@@ -379,7 +417,14 @@ export function createApp({
         const filePath = path.join(packagesDir, `${id}${metadata.extension}`);
         const stat = await fsp.stat(filePath);
         if (!stat.isFile()) continue;
-        results.push({ ...metadata, subcategory, id, size: stat.size });
+        const imageExtension = PACKAGE_IMAGE_EXTENSIONS.has(metadata.imageExtension) ? metadata.imageExtension : null;
+        results.push({
+          ...metadata,
+          subcategory,
+          id,
+          size: stat.size,
+          ...(imageExtension ? { imageUrl: `/api/v1/packages/${id}/image` } : {}),
+        });
       } catch {
         continue;
       }
@@ -408,6 +453,25 @@ export function createApp({
       response.sendFile(filePath, (error) => { if (error && !response.headersSent) next(error); });
     } catch (error) {
       if (error.code === "ENOENT" || error instanceof SyntaxError) return response.status(404).json({ error: "Archivo no encontrado." });
+      next(error);
+    }
+  });
+
+  app.get("/api/v1/packages/:id/image", requireAccess, async (request, response, next) => {
+    if (!PACKAGE_ID_PATTERN.test(request.params.id)) return response.status(404).json({ error: "Imagen no encontrada." });
+    try {
+      const metadataPath = path.join(packagesDir, `${request.params.id}.json`);
+      const metadata = JSON.parse(await fsp.readFile(metadataPath, "utf8"));
+      if (!packageVisibleToProfile(metadata, request.profileId)) return response.status(404).json({ error: "Imagen no encontrada." });
+      const extension = PACKAGE_IMAGE_EXTENSIONS.has(metadata.imageExtension) ? metadata.imageExtension : null;
+      if (!extension) return response.status(404).json({ error: "Este paquete no tiene imagen." });
+      const filePath = path.join(packagesDir, `${request.params.id}${extension}`);
+      response.setHeader("Content-Type", packageImageContentType(extension));
+      response.setHeader("Cache-Control", "no-store");
+      response.setHeader("X-Content-Type-Options", "nosniff");
+      response.sendFile(filePath, (error) => { if (error && !response.headersSent) next(error); });
+    } catch (error) {
+      if (error.code === "ENOENT" || error instanceof SyntaxError) return response.status(404).json({ error: "Imagen no encontrada." });
       next(error);
     }
   });
@@ -480,6 +544,8 @@ export function createApp({
       const metadataPath = path.join(packagesDir, `${request.params.id}.json`);
       const metadata = JSON.parse(await fsp.readFile(metadataPath, "utf8"));
       metadata.subcategory = normalizePatchSubcategory(requestedSubcategory);
+      if (metadata.subcategory !== "Aim" && !PACKAGE_IMAGE_EXTENSIONS.has(metadata.imageExtension))
+        return response.status(400).json({ error: "Sube una imagen para clasificar el paquete como Holos o Texturas." });
       const temporaryPath = `${metadataPath}.${crypto.randomUUID()}.tmp`;
       await fsp.writeFile(temporaryPath, JSON.stringify(metadata), { flag: "wx" });
       await fsp.rename(temporaryPath, metadataPath);
@@ -616,33 +682,73 @@ export function createApp({
     }
   });
 
-  app.post("/api/v1/admin/packages", requirePackageManager, upload.single("file"), async (request, response, next) => {
-    if (!request.file) return response.status(400).json({ error: "Selecciona un archivo .dm o .3105." });
+  app.post("/api/v1/admin/packages", requirePackageManager, uploadPackage, async (request, response, next) => {
+    const packageFile = request.files?.file?.[0];
+    const imageFile = request.files?.image?.[0];
+    const cleanupUploads = async () => Promise.all(Object.values(request.files || {}).flat().map((file) => fsp.rm(file.path, { force: true }).catch(() => {})));
+    if (!packageFile) {
+      await cleanupUploads();
+      return response.status(400).json({ error: "Selecciona un archivo .dm o .3105." });
+    }
     const profileId = typeof request.body?.profileId === "string" ? request.body.profileId.trim().toLowerCase() : "";
     const requestedSubcategory = request.body?.subcategory;
     const subcategory = normalizePatchSubcategory(requestedSubcategory);
     if (!PROFILE_ID_PATTERN.test(profileId) || !Object.hasOwn(authProfiles, profileId)) {
-      await fsp.rm(request.file.path, { force: true }).catch(() => {});
+      await cleanupUploads();
       return response.status(400).json({ error: "Selecciona un perfil existente para esta IPA." });
     }
     if (!PATCH_SUBCATEGORIES.has(requestedSubcategory) && requestedSubcategory !== "Visuals") {
-      await fsp.rm(request.file.path, { force: true }).catch(() => {});
+      await cleanupUploads();
       return response.status(400).json({ error: "Selecciona Aim, Holos o Texturas como subcategoría." });
     }
+    if (subcategory !== "Aim" && !imageFile) {
+      await cleanupUploads();
+      return response.status(400).json({ error: "Selecciona una imagen para los paquetes Holos o Texturas." });
+    }
+    if (imageFile && imageFile.size > MAX_PACKAGE_IMAGE_BYTES) {
+      await cleanupUploads();
+      return response.status(413).json({ error: "La imagen no puede superar los 8 MB." });
+    }
+    let imageExtension = null;
+    if (imageFile) {
+      imageExtension = await detectPackageImageExtension(imageFile.path);
+      if (!imageExtension) {
+        await cleanupUploads();
+        return response.status(415).json({ error: "La foto debe ser una imagen PNG, JPEG o WebP válida." });
+      }
+    }
     const id = crypto.randomUUID();
-    const extension = path.extname(request.file.originalname).toLowerCase();
-    const name = safeDisplayName(request.body?.name, path.basename(request.file.originalname, extension));
+    const extension = path.extname(packageFile.originalname).toLowerCase();
+    const name = safeDisplayName(request.body?.name, path.basename(packageFile.originalname, extension));
+    const packagePath = path.join(packagesDir, `${id}${extension}`);
+    const imagePath = imageExtension ? path.join(packagesDir, `${id}${imageExtension}`) : null;
     try {
-      const sha256 = await sha256File(request.file.path);
-      await fsp.rename(request.file.path, path.join(packagesDir, `${id}${extension}`));
-      const metadata = { name, originalName: safeDisplayName(request.file.originalname, `${id}${extension}`), extension, sha256, uploadedAt: new Date().toISOString(), profileId, subcategory };
+      const sha256 = await sha256File(packageFile.path);
+      await fsp.rename(packageFile.path, packagePath);
+      if (imageFile && imagePath) await fsp.rename(imageFile.path, imagePath);
+      const metadata = {
+        name,
+        originalName: safeDisplayName(packageFile.originalname, `${id}${extension}`),
+        extension,
+        sha256,
+        uploadedAt: new Date().toISOString(),
+        profileId,
+        subcategory,
+        ...(imageExtension ? { imageExtension } : {}),
+      };
       await fsp.writeFile(path.join(packagesDir, `${id}.json`), JSON.stringify(metadata), { flag: "wx" });
-      return response.status(201).json({ package: { ...metadata, id, size: request.file.size } });
+      return response.status(201).json({
+        package: { ...metadata, id, size: packageFile.size, ...(imageExtension ? { imageUrl: `/api/v1/packages/${id}/image` } : {}) },
+      });
     } catch (error) {
-      await fsp.rm(path.join(packagesDir, `${id}${extension}`), { force: true }).catch(() => {});
+      await Promise.all([
+        fsp.rm(packagePath, { force: true }),
+        ...(imagePath ? [fsp.rm(imagePath, { force: true })] : []),
+        fsp.rm(path.join(packagesDir, `${id}.json`), { force: true }),
+      ]);
       next(error);
     } finally {
-      await fsp.rm(request.file.path, { force: true }).catch(() => {});
+      await cleanupUploads();
     }
   });
 
@@ -653,6 +759,9 @@ export function createApp({
       const metadata = JSON.parse(await fsp.readFile(metadataPath, "utf8"));
       await Promise.all([
         fsp.rm(path.join(packagesDir, `${request.params.id}${metadata.extension}`), { force: true }),
+        ...(PACKAGE_IMAGE_EXTENSIONS.has(metadata.imageExtension)
+          ? [fsp.rm(path.join(packagesDir, `${request.params.id}${metadata.imageExtension}`), { force: true })]
+          : []),
         fsp.rm(metadataPath, { force: true }),
       ]);
       response.status(204).end();
@@ -669,6 +778,9 @@ export function createApp({
     }
     if (error.message === "Only .dm and .3105 files are accepted") {
       return response.status(415).json({ error: "Solo se aceptan archivos .dm y .3105." });
+    }
+    if (error.message === "Only .jpg, .jpeg, .png and .webp images are accepted") {
+      return response.status(415).json({ error: "La foto debe ser PNG, JPEG o WebP." });
     }
     console.error("request failed:", error.message);
     return response.status(500).json({ error: "Error interno del servidor." });
