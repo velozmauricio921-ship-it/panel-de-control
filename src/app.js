@@ -15,6 +15,7 @@ const ACCESS_TOKEN_VERSION = 2;
 const ACCESS_TOKEN_TTL_SECONDS = 90;
 const ACTIVE_DEVICE_WINDOW_MS = 5 * 60 * 1000;
 const MAX_UPLOAD_BYTES = 512 * 1024 * 1024;
+const MAX_BANNER_BYTES = 20 * 1024 * 1024;
 const PACKAGE_ID_PATTERN = /^[0-9a-f-]{36}$/i;
 const PROFILE_ID_PATTERN = /^[a-z0-9][a-z0-9_-]{0,39}$/;
 const PATCH_SUBCATEGORIES = new Set(["Aim", "Holos", "Texturas"]);
@@ -137,6 +138,7 @@ export function createApp({
 }) {
   const root = path.resolve(dataDir);
   const packagesDir = path.join(root, "packages");
+  const bannersDir = path.join(root, "banners");
   const uploadsDir = path.join(root, "uploads");
   const profilesPath = path.join(root, "auth-profiles.enc");
   if (typeof profileEncryptionKey !== "string" || profileEncryptionKey.length < 32) {
@@ -191,8 +193,20 @@ export function createApp({
       callback(null, true);
     },
   });
+  const uploadBanner = multer({
+    dest: uploadsDir,
+    limits: { fileSize: MAX_BANNER_BYTES, files: 1 },
+    fileFilter: (_request, file, callback) => {
+      if (path.extname(file.originalname).toLowerCase() !== ".gif") {
+        callback(new Error("Only .gif files are accepted"));
+        return;
+      }
+      callback(null, true);
+    },
+  });
 
   fs.mkdirSync(packagesDir, { recursive: true });
+  fs.mkdirSync(bannersDir, { recursive: true });
   fs.mkdirSync(uploadsDir, { recursive: true });
   if (fs.existsSync(profilesPath)) {
     try {
@@ -319,7 +333,7 @@ export function createApp({
       return response.status(401).json({ error: "Sesión no válida o vencida." });
     }
     recordActiveDevice(payload.profileId, request.get("x-device-id"));
-    request.packageCatalog = authProfiles[payload.profileId].packageCatalog;
+    request.profileId = payload.profileId;
     next();
   }
 
@@ -343,7 +357,13 @@ export function createApp({
     next();
   }
 
-  async function getPackages(packageCatalog = null) {
+  function packageVisibleToProfile(metadata, profileId) {
+    if (typeof metadata.profileId === "string") return metadata.profileId === profileId;
+    const packageCatalog = metadata.packageCatalog === "low" ? "low" : "high";
+    return authProfiles[profileId]?.packageCatalog === packageCatalog;
+  }
+
+  async function getPackages(profileId = null) {
     const entries = await fsp.readdir(packagesDir, { withFileTypes: true });
     const results = [];
     for (const entry of entries) {
@@ -352,13 +372,12 @@ export function createApp({
       if (!PACKAGE_ID_PATTERN.test(id)) continue;
       try {
         const metadata = JSON.parse(await fsp.readFile(path.join(packagesDir, entry.name), "utf8"));
-        const catalog = metadata.packageCatalog === "low" ? "low" : "high";
         const subcategory = normalizePatchSubcategory(metadata.subcategory);
-        if (packageCatalog && catalog !== packageCatalog) continue;
+        if (profileId && !packageVisibleToProfile(metadata, profileId)) continue;
         const filePath = path.join(packagesDir, `${id}${metadata.extension}`);
         const stat = await fsp.stat(filePath);
         if (!stat.isFile()) continue;
-        results.push({ ...metadata, packageCatalog: catalog, subcategory, id, size: stat.size });
+        results.push({ ...metadata, subcategory, id, size: stat.size });
       } catch {
         continue;
       }
@@ -368,7 +387,7 @@ export function createApp({
 
   app.get("/api/v1/packages", requireAccess, async (_request, response, next) => {
     try {
-      response.json({ packages: await getPackages(_request.packageCatalog) });
+      response.json({ packages: await getPackages(_request.profileId) });
     } catch (error) {
       next(error);
     }
@@ -379,8 +398,7 @@ export function createApp({
     try {
       const metadataPath = path.join(packagesDir, `${request.params.id}.json`);
       const metadata = JSON.parse(await fsp.readFile(metadataPath, "utf8"));
-      const packageCatalog = metadata.packageCatalog === "low" ? "low" : "high";
-      if (packageCatalog !== request.packageCatalog) return response.status(404).json({ error: "Archivo no encontrado." });
+      if (!packageVisibleToProfile(metadata, request.profileId)) return response.status(404).json({ error: "Archivo no encontrado." });
       const filePath = path.join(packagesDir, `${request.params.id}${metadata.extension}`);
       response.setHeader("Content-Type", "application/octet-stream");
       response.setHeader("Content-Disposition", `attachment; filename="${request.params.id}${metadata.extension}"`);
@@ -392,18 +410,76 @@ export function createApp({
     }
   });
 
+  app.get("/api/v1/packages/banner", requireAccess, async (request, response, next) => {
+    const filePath = path.join(bannersDir, `${request.profileId}.gif`);
+    try {
+      await fsp.access(filePath, fs.constants.R_OK);
+      response.setHeader("Content-Type", "image/gif");
+      response.setHeader("Cache-Control", "no-store");
+      response.setHeader("X-Content-Type-Options", "nosniff");
+      response.sendFile(filePath, (error) => { if (error && !response.headersSent) next(error); });
+    } catch (error) {
+      if (error.code === "ENOENT") return response.status(404).json({ error: "No hay un GIF para este perfil." });
+      next(error);
+    }
+  });
+
   app.get("/api/v1/admin/session", requirePackageManager, (request, response) => {
     response.json({ role: getAdminRole(request) });
   });
 
   app.get("/api/v1/admin/packages", requirePackageManager, async (_request, response, next) => {
     try {
-      const catalog = _request.query.catalog;
-      if (catalog && catalog !== "high" && catalog !== "low") return response.status(400).json({ error: "Catálogo inválido." });
-      response.json({ packages: await getPackages(catalog || null) });
+      const profileId = typeof _request.query.profileId === "string" ? _request.query.profileId.toLowerCase() : null;
+      if (profileId && (!PROFILE_ID_PATTERN.test(profileId) || !Object.hasOwn(authProfiles, profileId)))
+        return response.status(400).json({ error: "Selecciona un perfil existente." });
+      response.json({ packages: await getPackages(profileId) });
     } catch (error) {
       next(error);
     }
+  });
+
+  app.get("/api/v1/admin/packages/:id/download", requirePackageManager, async (request, response, next) => {
+    if (!PACKAGE_ID_PATTERN.test(request.params.id)) return response.status(404).json({ error: "Archivo no encontrado." });
+    try {
+      const metadataPath = path.join(packagesDir, `${request.params.id}.json`);
+      const metadata = JSON.parse(await fsp.readFile(metadataPath, "utf8"));
+      const filePath = path.join(packagesDir, `${request.params.id}${metadata.extension}`);
+      const downloadName = safeDisplayName(metadata.originalName, `${request.params.id}${metadata.extension}`).replace(/["\\]/g, "_");
+      response.setHeader("Content-Type", "application/octet-stream");
+      response.setHeader("Content-Disposition", `attachment; filename="${downloadName}"`);
+      response.sendFile(filePath, (error) => { if (error && !response.headersSent) next(error); });
+    } catch (error) {
+      if (error.code === "ENOENT" || error instanceof SyntaxError) return response.status(404).json({ error: "Archivo no encontrado." });
+      next(error);
+    }
+  });
+
+  app.patch("/api/v1/admin/packages/:id", requirePackageManager, async (request, response, next) => {
+    if (!PACKAGE_ID_PATTERN.test(request.params.id)) return response.status(404).json({ error: "Archivo no encontrado." });
+    const requestedSubcategory = request.body?.subcategory;
+    if (!PATCH_SUBCATEGORIES.has(requestedSubcategory) && requestedSubcategory !== "Visuals")
+      return response.status(400).json({ error: "Selecciona Aim, Holos o Texturas como clasificación." });
+    try {
+      const metadataPath = path.join(packagesDir, `${request.params.id}.json`);
+      const metadata = JSON.parse(await fsp.readFile(metadataPath, "utf8"));
+      metadata.subcategory = normalizePatchSubcategory(requestedSubcategory);
+      const temporaryPath = `${metadataPath}.${crypto.randomUUID()}.tmp`;
+      await fsp.writeFile(temporaryPath, JSON.stringify(metadata), { flag: "wx" });
+      await fsp.rename(temporaryPath, metadataPath);
+      return response.json({ package: { id: request.params.id, subcategory: metadata.subcategory } });
+    } catch (error) {
+      if (error.code === "ENOENT" || error instanceof SyntaxError) return response.status(404).json({ error: "Archivo no encontrado." });
+      next(error);
+    }
+  });
+
+  app.get("/api/v1/admin/package-targets", requirePackageManager, (_request, response) => {
+    response.json({
+      profiles: Object.entries(authProfiles)
+        .map(([id, profile]) => ({ id, label: profile.label, paused: profile.paused }))
+        .sort((left, right) => left.label.localeCompare(right.label)),
+    });
   });
 
   app.get("/api/v1/admin/profiles", requireAdmin, (_request, response) => {
@@ -468,14 +544,42 @@ export function createApp({
     }
   });
 
+  app.post("/api/v1/admin/profiles/:id/banner", requireAdmin, uploadBanner.single("file"), async (request, response, next) => {
+    const profileId = request.params.id.toLowerCase();
+    if (!PROFILE_ID_PATTERN.test(profileId) || !Object.hasOwn(authProfiles, profileId)) {
+      if (request.file) await fsp.rm(request.file.path, { force: true }).catch(() => {});
+      return response.status(404).json({ error: "Perfil no encontrado." });
+    }
+    if (!request.file) return response.status(400).json({ error: "Selecciona un GIF." });
+
+    try {
+      const signature = await fsp.open(request.file.path, "r");
+      const header = Buffer.alloc(6);
+      const { bytesRead } = await signature.read(header, 0, header.length, 0);
+      await signature.close();
+      const validGif = bytesRead === 6 && (header.toString("ascii") === "GIF87a" || header.toString("ascii") === "GIF89a");
+      if (!validGif) return response.status(415).json({ error: "El archivo no contiene una imagen GIF válida." });
+
+      const destination = path.join(bannersDir, `${profileId}.gif`);
+      const temporaryPath = `${destination}.${crypto.randomUUID()}.tmp`;
+      await fsp.rename(request.file.path, temporaryPath);
+      await fsp.rename(temporaryPath, destination);
+      return response.status(201).json({ profileId, size: request.file.size });
+    } catch (error) {
+      next(error);
+    } finally {
+      await fsp.rm(request.file.path, { force: true }).catch(() => {});
+    }
+  });
+
   app.post("/api/v1/admin/packages", requirePackageManager, upload.single("file"), async (request, response, next) => {
     if (!request.file) return response.status(400).json({ error: "Selecciona un archivo .dm o .3105." });
-    const packageCatalog = request.body?.packageCatalog;
+    const profileId = typeof request.body?.profileId === "string" ? request.body.profileId.trim().toLowerCase() : "";
     const requestedSubcategory = request.body?.subcategory;
     const subcategory = normalizePatchSubcategory(requestedSubcategory);
-    if (packageCatalog !== "high" && packageCatalog !== "low") {
+    if (!PROFILE_ID_PATTERN.test(profileId) || !Object.hasOwn(authProfiles, profileId)) {
       await fsp.rm(request.file.path, { force: true }).catch(() => {});
-      return response.status(400).json({ error: "Selecciona el catálogo de versión alta o baja." });
+      return response.status(400).json({ error: "Selecciona un perfil existente para esta IPA." });
     }
     if (!PATCH_SUBCATEGORIES.has(requestedSubcategory) && requestedSubcategory !== "Visuals") {
       await fsp.rm(request.file.path, { force: true }).catch(() => {});
@@ -483,15 +587,11 @@ export function createApp({
     }
     const id = crypto.randomUUID();
     const extension = path.extname(request.file.originalname).toLowerCase();
-    if (packageCatalog === "low" && extension !== ".3105") {
-      await fsp.rm(request.file.path, { force: true }).catch(() => {});
-      return response.status(415).json({ error: "El catálogo de versión baja solo acepta archivos .3105." });
-    }
     const name = safeDisplayName(request.body?.name, path.basename(request.file.originalname, extension));
     try {
       const sha256 = await sha256File(request.file.path);
       await fsp.rename(request.file.path, path.join(packagesDir, `${id}${extension}`));
-      const metadata = { name, originalName: safeDisplayName(request.file.originalname, `${id}${extension}`), extension, sha256, uploadedAt: new Date().toISOString(), packageCatalog, subcategory };
+      const metadata = { name, originalName: safeDisplayName(request.file.originalname, `${id}${extension}`), extension, sha256, uploadedAt: new Date().toISOString(), profileId, subcategory };
       await fsp.writeFile(path.join(packagesDir, `${id}.json`), JSON.stringify(metadata), { flag: "wx" });
       return response.status(201).json({ package: { ...metadata, id, size: request.file.size } });
     } catch (error) {

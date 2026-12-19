@@ -7,6 +7,12 @@ const profileSecretField = document.querySelector("#keyauth-secret");
 const profileSecretHint = document.querySelector("#profile-secret-hint");
 const cancelProfileEdit = document.querySelector("#cancel-profile-edit");
 const profileSection = document.querySelector("#profile-management");
+const bannerSection = document.querySelector("#banner-management");
+const packageForm = document.querySelector("#package-upload-form");
+const packageProfile = document.querySelector("#package-profile");
+const packageList = document.querySelector("#packages");
+const bannerForm = document.querySelector("#banner-form");
+const bannerProfile = document.querySelector("#banner-profile");
 let editingProfileId = null;
 let currentRole = null;
 
@@ -23,20 +29,99 @@ function sizeText(bytes) {
   return new Intl.NumberFormat("es", { style: "unit", unit: "megabyte", maximumFractionDigits: 1 }).format(bytes / 1_000_000);
 }
 
-async function loadPackages(catalog) {
-  const list = document.querySelector(`#packages-${catalog}`);
-  const response = await fetch(`/api/v1/admin/packages?catalog=${encodeURIComponent(catalog)}`, { headers: headers() });
+async function loadPackages(profileId) {
+  packageList.replaceChildren();
+  if (!profileId) return;
+  const response = await fetch(`/api/v1/admin/packages?profileId=${encodeURIComponent(profileId)}`, { headers: headers() });
   const result = await response.json().catch(() => ({}));
   if (!response.ok) throw new Error(result.error || "No se pudo cargar la lista.");
-  list.replaceChildren();
+  packageList.replaceChildren();
   for (const item of result.packages) {
     const row = document.createElement("li");
     const details = document.createElement("div");
     const name = document.createElement("strong");
     const meta = document.createElement("span");
+    const actions = document.createElement("div");
+    const download = document.createElement("button");
+    const editCategory = document.createElement("button");
+    const categoryEditor = document.createElement("div");
+    const categorySelect = document.createElement("select");
+    const saveCategory = document.createElement("button");
+    const cancelCategory = document.createElement("button");
     const remove = document.createElement("button");
     name.textContent = item.name;
     meta.textContent = `${item.originalName} · ${item.subcategory || "Aim"} · ${sizeText(item.size)}`;
+    actions.className = "package-actions";
+    download.type = "button";
+    download.className = "quiet";
+    download.textContent = "Descargar";
+    download.addEventListener("click", async () => {
+      download.disabled = true;
+      try {
+        const fileResponse = await fetch(`/api/v1/admin/packages/${encodeURIComponent(item.id)}/download`, { headers: headers() });
+        if (!fileResponse.ok) {
+          const error = await fileResponse.json().catch(() => ({}));
+          throw new Error(error.error || "No se pudo descargar el archivo.");
+        }
+        const objectURL = URL.createObjectURL(await fileResponse.blob());
+        const link = document.createElement("a");
+        link.href = objectURL;
+        link.download = item.originalName || `${item.id}${item.extension}`;
+        document.body.append(link);
+        link.click();
+        link.remove();
+        setTimeout(() => URL.revokeObjectURL(objectURL), 1000);
+        setStatus(`Descarga iniciada: ${item.originalName}.`);
+      } catch (error) {
+        setStatus(error.message, true);
+      } finally {
+        download.disabled = false;
+      }
+    });
+    editCategory.type = "button";
+    editCategory.className = "quiet";
+    editCategory.textContent = "Editar clasificación";
+    categoryEditor.className = "package-category-editor";
+    categoryEditor.hidden = true;
+    categorySelect.setAttribute("aria-label", `Clasificación de ${item.name}`);
+    for (const category of ["Aim", "Holos", "Texturas"]) {
+      categorySelect.add(new Option(category, category));
+    }
+    categorySelect.value = item.subcategory || "Aim";
+    saveCategory.type = "button";
+    saveCategory.textContent = "Guardar";
+    cancelCategory.type = "button";
+    cancelCategory.className = "quiet";
+    cancelCategory.textContent = "Cancelar";
+    editCategory.addEventListener("click", () => {
+      categorySelect.value = item.subcategory || "Aim";
+      categoryEditor.hidden = false;
+      editCategory.hidden = true;
+      categorySelect.focus();
+    });
+    cancelCategory.addEventListener("click", () => {
+      categoryEditor.hidden = true;
+      editCategory.hidden = false;
+    });
+    saveCategory.addEventListener("click", async () => {
+      saveCategory.disabled = true;
+      try {
+        const update = await fetch(`/api/v1/admin/packages/${encodeURIComponent(item.id)}`, {
+          method: "PATCH",
+          headers: { ...headers(), "Content-Type": "application/json" },
+          body: JSON.stringify({ subcategory: categorySelect.value }),
+        });
+        const result = await update.json().catch(() => ({}));
+        if (!update.ok) throw new Error(result.error || "No se pudo cambiar la clasificación.");
+        setStatus(`${item.name} ahora está clasificado como ${result.package.subcategory}.`);
+        await loadPackages(profileId);
+      } catch (error) {
+        setStatus(error.message, true);
+      } finally {
+        saveCategory.disabled = false;
+      }
+    });
+    categoryEditor.append(categorySelect, saveCategory, cancelCategory);
     remove.type = "button";
     remove.className = "remove";
     remove.textContent = "Eliminar";
@@ -45,17 +130,18 @@ async function loadPackages(catalog) {
       const deletion = await fetch(`/api/v1/admin/packages/${encodeURIComponent(item.id)}`, { method: "DELETE", headers: headers() });
       if (!deletion.ok) return setStatus("No se pudo eliminar el archivo.", true);
       setStatus("Archivo eliminado.");
-      await loadPackages(catalog);
+      await loadPackages(profileId);
     });
+    actions.append(download, editCategory, categoryEditor, remove);
     details.append(name, meta);
-    row.append(details, remove);
-    list.append(row);
+    row.append(details, actions);
+    packageList.append(row);
   }
   if (!result.packages.length) {
     const empty = document.createElement("li");
     empty.className = "empty";
     empty.textContent = "Todavía no hay archivos.";
-    list.append(empty);
+    packageList.append(empty);
   }
 }
 
@@ -77,7 +163,7 @@ async function loadProfiles() {
     label.textContent = profile.label;
     const activeDevices = Number.isInteger(profile.activeDevices) ? profile.activeDevices : 0;
     const activeLabel = activeDevices === 1 ? "dispositivo activo" : "dispositivos activos";
-    meta.textContent = `${profile.id} · ${profile.appName} · Versión ${profile.packageCatalog === "high" ? "alta" : "baja"} · ${activeDevices} ${activeLabel} (5 min)`;
+    meta.textContent = `${profile.id} · ${profile.appName} · ${activeDevices} ${activeLabel} (5 min)`;
     state.className = profile.paused ? "profile-status paused" : "profile-status";
     state.textContent = profile.paused ? "Pausado" : "Activo";
     actions.className = "profile-actions";
@@ -91,7 +177,6 @@ async function loadProfiles() {
       profileForm.elements.label.value = profile.label;
       profileForm.elements.appName.value = profile.appName;
       profileForm.elements.ownerId.value = profile.ownerId;
-      profileForm.elements.packageCatalog.value = profile.packageCatalog;
       profileSecretField.value = "";
       profileSecretField.required = false;
       profileSecretHint.hidden = false;
@@ -129,6 +214,8 @@ async function loadProfiles() {
       if (editingProfileId === profile.id) resetProfileForm();
       setStatus("Perfil eliminado.");
       await loadProfiles();
+      await loadPackageTargets();
+      await loadPackages(packageProfile.value);
     });
     details.append(label, meta, state);
     actions.append(edit, toggle, remove);
@@ -150,13 +237,29 @@ async function loadAdminData() {
   if (result.role !== "owner" && result.role !== "patch-manager") throw new Error("Rol de acceso no reconocido.");
   currentRole = result.role;
   profileSection.hidden = currentRole !== "owner";
+  bannerSection.hidden = currentRole !== "owner";
   if (currentRole !== "owner") {
     profileList.replaceChildren();
     resetProfileForm();
   }
-  const requests = [loadPackages("high"), loadPackages("low")];
-  if (currentRole === "owner") requests.push(loadProfiles());
-  await Promise.all(requests);
+  await loadPackageTargets();
+  await loadPackages(packageProfile.value);
+  if (currentRole === "owner") await loadProfiles();
+}
+
+async function loadPackageTargets() {
+  const response = await fetch("/api/v1/admin/package-targets", { headers: headers() });
+  const result = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(result.error || "No se pudieron cargar los IDs de IPA.");
+  for (const [select, placeholder] of [[packageProfile, "Selecciona un ID de IPA"], [bannerProfile, "Selecciona un ID de IPA"]]) {
+    const previous = select.value;
+    select.replaceChildren(new Option(placeholder, ""));
+    for (const profile of result.profiles) {
+      const option = new Option(`${profile.label} (${profile.id})${profile.paused ? " · pausado" : ""}`, profile.id);
+      select.add(option);
+    }
+    if (result.profiles.some((profile) => profile.id === previous)) select.value = previous;
+  }
 }
 
 function resetProfileForm() {
@@ -186,28 +289,56 @@ document.querySelector("#refresh").addEventListener("click", async () => {
   }
 });
 
-for (const form of document.querySelectorAll(".upload-form")) {
-  form.addEventListener("submit", async (event) => {
-    event.preventDefault();
-    const catalog = form.dataset.catalog;
-    const submit = form.querySelector("button[type=submit]");
-    submit.disabled = true;
-    try {
-      const data = new FormData(form);
-      data.set("packageCatalog", catalog);
-      const response = await fetch("/api/v1/admin/packages", { method: "POST", headers: headers(), body: data });
-      const result = await response.json().catch(() => ({}));
-      if (!response.ok) throw new Error(result.error || "No se pudo subir el archivo.");
-      form.reset();
-      setStatus(`Archivo publicado en versión ${catalog === "high" ? "alta" : "baja"}.`);
-      await loadPackages(catalog);
-    } catch (error) {
-      setStatus(error.message, true);
-    } finally {
-      submit.disabled = false;
-    }
-  });
-}
+packageProfile.addEventListener("change", () => {
+  loadPackages(packageProfile.value).catch((error) => setStatus(error.message, true));
+});
+
+packageForm.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const submit = packageForm.querySelector("button[type=submit]");
+  const profileId = packageProfile.value;
+  submit.disabled = true;
+  try {
+    const response = await fetch("/api/v1/admin/packages", {
+      method: "POST",
+      headers: headers(),
+      body: new FormData(packageForm),
+    });
+    const result = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(result.error || "No se pudo subir el archivo.");
+    packageForm.reset();
+    packageProfile.value = profileId;
+    setStatus(`Paquete publicado para ${profileId}.`);
+    await loadPackages(profileId);
+  } catch (error) {
+    setStatus(error.message, true);
+  } finally {
+    submit.disabled = false;
+  }
+});
+
+bannerForm.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const submit = bannerForm.querySelector("button[type=submit]");
+  const profileId = bannerProfile.value;
+  submit.disabled = true;
+  try {
+    const response = await fetch(`/api/v1/admin/profiles/${encodeURIComponent(profileId)}/banner`, {
+      method: "POST",
+      headers: headers(),
+      body: new FormData(bannerForm),
+    });
+    const result = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(result.error || "No se pudo reemplazar el GIF.");
+    bannerForm.reset();
+    bannerProfile.value = profileId;
+    setStatus(`GIF actualizado para ${profileId}.`);
+  } catch (error) {
+    setStatus(error.message, true);
+  } finally {
+    submit.disabled = false;
+  }
+});
 
 cancelProfileEdit.addEventListener("click", resetProfileForm);
 
@@ -224,7 +355,6 @@ profileForm.addEventListener("submit", async (event) => {
         label: profileForm.elements.label.value,
         appName: profileForm.elements.appName.value,
         ownerId: profileForm.elements.ownerId.value,
-        packageCatalog: profileForm.elements.packageCatalog.value,
         secret: profileSecretField.value,
       }),
     });
@@ -233,6 +363,7 @@ profileForm.addEventListener("submit", async (event) => {
     resetProfileForm();
     setStatus("Perfil guardado. Usa su ID al generar la IPA correspondiente.");
     await loadProfiles();
+    await loadPackageTargets();
   } catch (error) {
     setStatus(error.message, true);
   } finally {

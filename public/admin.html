@@ -34,11 +34,6 @@
         <input id="keyauth-app-name" name="appName" maxlength="120" required>
         <label for="keyauth-owner-id">Owner ID de KeyAuth</label>
         <input id="keyauth-owner-id" name="ownerId" maxlength="200" required>
-        <label for="profile-catalog">Catálogo de patches</label>
-        <select id="profile-catalog" name="packageCatalog" required>
-          <option value="high">Versión alta</option>
-          <option value="low" selected>Versión baja</option>
-        </select>
         <label for="keyauth-secret">Secret de KeyAuth</label>
         <input id="keyauth-secret" name="secret" type="password" autocomplete="new-password" required>
         <p id="profile-secret-hint" class="hint" hidden>Deja el secreto vacío para conservar el que ya está guardado.</p>
@@ -51,40 +46,39 @@
     </section>
     <section aria-labelledby="patches-title">
       <div class="section-heading">
-        <h2 id="patches-title">Catálogos de patches</h2>
+        <h2 id="patches-title">Paquetes por IPA</h2>
         <button id="refresh" class="quiet" type="button" aria-label="Actualizar listas" title="Actualizar">↻</button>
       </div>
       <div class="patch-catalog">
-        <h3>Versión alta</h3>
-        <form class="upload-form" data-catalog="high">
-          <label for="high-package-name">Nombre visible</label>
-          <input id="high-package-name" name="name" maxlength="120" placeholder="Ej. Shader normal">
-          <label for="high-package-file">Archivo .3105 o .dm</label>
-          <input id="high-package-file" name="file" type="file" accept=".3105,.dm" required>
-          <label for="high-subcategory">Carpeta de Free Fire</label>
-          <select id="high-subcategory" name="subcategory">
+        <form id="package-upload-form" class="upload-form">
+          <label for="package-profile">IPA de destino</label>
+          <select id="package-profile" name="profileId" required>
+            <option value="">Selecciona un ID de IPA</option>
+          </select>
+          <label for="package-name">Nombre visible</label>
+          <input id="package-name" name="name" maxlength="120" placeholder="Ej. Shader normal">
+          <label for="package-file">Archivo .3105 o .dm</label>
+          <input id="package-file" name="file" type="file" accept=".3105,.dm" required>
+          <label for="package-subcategory">Categoría</label>
+          <select id="package-subcategory" name="subcategory">
             <option value="Aim">Aim</option>
             <option value="Holos">Holos</option>
             <option value="Texturas">Texturas</option>
           </select>
-          <button type="submit">Subir a versión alta</button>
+          <button type="submit">Subir para esta IPA</button>
         </form>
-        <ul id="packages-high" aria-live="polite"></ul>
+        <ul id="packages" aria-live="polite"></ul>
       </div>
-      <div class="patch-catalog">
-        <h3>Versión baja</h3>
-        <form class="upload-form" data-catalog="low">
-          <label for="low-package-name">Nombre visible</label>
-          <input id="low-package-name" name="name" maxlength="120" placeholder="Ej. Shader normal">
-          <label for="low-package-file">Archivo .3105 para GIAN, GUSZ y TREM BALA</label>
-          <input id="low-package-file" name="file" type="file" accept=".3105" required>
-          <label for="low-subcategory">Carpeta de Free Fire</label>
-          <select id="low-subcategory" name="subcategory">
-            <option value="Aim">Aim</option>
-            <option value="Holos">Holos</option>
-            <option value="Texturas">Texturas</option>
+      <section id="banner-management" aria-labelledby="banner-title" hidden>
+        <h2 id="banner-title">GIF por IPA</h2>
+        <form id="banner-form" class="upload-form">
+          <label for="banner-profile">IPA de destino</label>
+          <select id="banner-profile" name="profileId" required>
+            <option value="">Selecciona un ID de IPA</option>
           </select>
-          <button type="submit">Subir a versión baja</button>
+          <label for="banner-file">Nuevo GIF de cabecera</label>
+          <input id="banner-file" name="file" type="file" accept=".gif,image/gif" required>
+          <button type="submit">Reemplazar GIF de esta IPA</button>
         </form>
-        <ul id="packages-low" aria-live="polite"></ul>
-      </div>
+        <p class="hint">El nuevo GIF sustituye al anterior para ese ID y se descargará en la IPA al actualizar su catálogo.</p>
+      </section>

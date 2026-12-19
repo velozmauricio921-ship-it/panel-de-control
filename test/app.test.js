@@ -293,7 +293,7 @@ test("patch manager can upload and remove supported package files", async () => 
 
   const uploadForm = new FormData();
   uploadForm.append("name", "Prueba segura");
-  uploadForm.append("packageCatalog", "high");
+  uploadForm.append("profileId", "dm");
   uploadForm.append("subcategory", "Aim");
   uploadForm.append("file", new Blob(["patch-data"]), "demo.dm");
   const uploaded = await fetch(`${baseURL}/api/v1/admin/packages`, {
@@ -307,25 +307,54 @@ test("patch manager can upload and remove supported package files", async () => 
   assert.equal(item.extension, ".dm");
   assert.equal(item.sha256, "50d39ba6ed2bd5b854b405fcc2189e9f5f9fbe637f107a7cf31408207d5f6499");
 
+  const deniedAdminDownload = await fetch(`${baseURL}/api/v1/admin/packages/${item.id}/download`);
+  assert.equal(deniedAdminDownload.status, 401);
+  const adminDownload = await fetch(`${baseURL}/api/v1/admin/packages/${item.id}/download`, {
+    headers: { authorization: `Bearer ${patchManagerToken}` },
+  });
+  assert.equal(adminDownload.status, 200);
+  assert.match(adminDownload.headers.get("content-disposition"), /demo\.dm/);
+  assert.equal(await adminDownload.text(), "patch-data");
+
+  const deniedCategoryEdit = await fetch(`${baseURL}/api/v1/admin/packages/${item.id}`, {
+    method: "PATCH",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ subcategory: "Holos" }),
+  });
+  assert.equal(deniedCategoryEdit.status, 401);
+  const categoryEdit = await fetch(`${baseURL}/api/v1/admin/packages/${item.id}`, {
+    method: "PATCH",
+    headers: { authorization: `Bearer ${patchManagerToken}`, "content-type": "application/json" },
+    body: JSON.stringify({ subcategory: "Holos" }),
+  });
+  assert.equal(categoryEdit.status, 200);
+  assert.equal((await categoryEdit.json()).package.subcategory, "Holos");
+  const invalidCategoryEdit = await fetch(`${baseURL}/api/v1/admin/packages/${item.id}`, {
+    method: "PATCH",
+    headers: { authorization: `Bearer ${patchManagerToken}`, "content-type": "application/json" },
+    body: JSON.stringify({ subcategory: "Limpiar" }),
+  });
+  assert.equal(invalidCategoryEdit.status, 400);
+
   const listing = await fetch(`${baseURL}/api/v1/packages`, {
     headers: { authorization: `Bearer ${globalThis.accessTokens.dm}`, "x-device-id": deviceID },
   });
   assert.equal((await listing.json()).packages.length, 1);
-  const highDarielListing = await fetch(`${baseURL}/api/v1/packages`, {
+  const otherProfileListing = await fetch(`${baseURL}/api/v1/packages`, {
     headers: { authorization: `Bearer ${globalThis.accessTokens.dariel}`, "x-device-id": deviceID },
   });
-  assert.equal((await highDarielListing.json()).packages.length, 1);
+  assert.equal((await otherProfileListing.json()).packages.length, 0);
   const download = await fetch(`${baseURL}/api/v1/packages/${item.id}/download`, {
     headers: { authorization: `Bearer ${globalThis.accessTokens.dm}`, "x-device-id": deviceID },
   });
   assert.equal(download.status, 200);
   assert.equal(await download.text(), "patch-data");
-  const lowProfile = await fetch(`${baseURL}/api/v1/admin/profiles/gian`, {
+  const newProfile = await fetch(`${baseURL}/api/v1/admin/profiles/gian`, {
     method: "PUT",
     headers: { authorization: `Bearer ${adminToken}`, "content-type": "application/json" },
-    body: JSON.stringify({ label: "Gian", appName: "BAIJ STORE Gian", ownerId: "owner-gian", secret: "secret-gian", packageCatalog: "low" }),
+    body: JSON.stringify({ label: "Gian", appName: "BAIJ STORE Gian", ownerId: "owner-gian", secret: "secret-gian" }),
   });
-  assert.equal(lowProfile.status, 200);
+  assert.equal(newProfile.status, 200);
   const lowValidation = await fetch(`${baseURL}/api/v1/auth/validate`, {
     method: "POST",
     headers: { "content-type": "application/json" },
@@ -333,14 +362,14 @@ test("patch manager can upload and remove supported package files", async () => 
   });
   assert.equal(lowValidation.status, 200);
   globalThis.accessTokens.gian = (await lowValidation.json()).accessToken;
-  const crossCatalogDownload = await fetch(`${baseURL}/api/v1/packages/${item.id}/download`, {
+  const crossProfileDownload = await fetch(`${baseURL}/api/v1/packages/${item.id}/download`, {
     headers: { authorization: `Bearer ${globalThis.accessTokens.gian}`, "x-device-id": deviceID },
   });
-  assert.equal(crossCatalogDownload.status, 404);
+  assert.equal(crossProfileDownload.status, 404);
 
   const lowForm = new FormData();
-  lowForm.append("name", "Prueba baja");
-  lowForm.append("packageCatalog", "low");
+  lowForm.append("name", "Gian exclusivo");
+  lowForm.append("profileId", "gian");
   lowForm.append("subcategory", "Texturas");
   lowForm.append("file", new Blob(["low-patch-data"]), "demo-low.3105");
   const lowUpload = await fetch(`${baseURL}/api/v1/admin/packages`, {
@@ -350,11 +379,12 @@ test("patch manager can upload and remove supported package files", async () => 
   });
   assert.equal(lowUpload.status, 201);
   const { package: lowItem } = await lowUpload.json();
+  assert.equal(lowItem.profileId, "gian");
   assert.equal(lowItem.subcategory, "Texturas");
 
   const legacyVisualsForm = new FormData();
   legacyVisualsForm.append("name", "Visual heredado");
-  legacyVisualsForm.append("packageCatalog", "low");
+  legacyVisualsForm.append("profileId", "gian");
   legacyVisualsForm.append("subcategory", "Visuals");
   legacyVisualsForm.append("file", new Blob(["legacy-visual-data"]), "legacy.3105");
   const legacyVisualsUpload = await fetch(`${baseURL}/api/v1/admin/packages`, {
@@ -375,9 +405,31 @@ test("patch manager can upload and remove supported package files", async () => 
   assert.equal(lowDownload.status, 200);
   assert.equal(await lowDownload.text(), "low-patch-data");
 
+  const legacyID = "11111111-2222-4333-8444-555555555555";
+  await fs.writeFile(path.join(dataDir, "packages", `${legacyID}.3105`), "legacy-low-data");
+  await fs.writeFile(path.join(dataDir, "packages", `${legacyID}.json`), JSON.stringify({
+    name: "Paquete legado",
+    originalName: "legacy-low.3105",
+    extension: ".3105",
+    sha256: createHash("sha256").update("legacy-low-data").digest("hex"),
+    packageCatalog: "low",
+    subcategory: "Visuals",
+  }));
+  const legacyVisible = await fetch(`${baseURL}/api/v1/packages`, {
+    headers: { authorization: `Bearer ${globalThis.accessTokens.gian}`, "x-device-id": deviceID },
+  });
+  const legacyPackages = (await legacyVisible.json()).packages;
+  assert.equal(legacyVisible.status, 200);
+  assert.equal(legacyPackages.length, 3);
+  assert.equal(legacyPackages.find((entry) => entry.id === legacyID).subcategory, "Texturas");
+  const legacyHidden = await fetch(`${baseURL}/api/v1/packages`, {
+    headers: { authorization: `Bearer ${globalThis.accessTokens.dm}`, "x-device-id": deviceID },
+  });
+  assert.equal((await legacyHidden.json()).packages.some((entry) => entry.id === legacyID), false);
+
   const holosForm = new FormData();
   holosForm.append("name", "Holo personalizado");
-  holosForm.append("packageCatalog", "high");
+  holosForm.append("profileId", "dm");
   holosForm.append("subcategory", "Holos");
   holosForm.append("file", new Blob(["holo-patch-data"]), "demo-holo.dm");
   const holosUpload = await fetch(`${baseURL}/api/v1/admin/packages`, {
@@ -388,36 +440,96 @@ test("patch manager can upload and remove supported package files", async () => 
   assert.equal(holosUpload.status, 201);
   const { package: holosItem } = await holosUpload.json();
   assert.equal(holosItem.subcategory, "Holos");
-  const highListing = await fetch(`${baseURL}/api/v1/packages`, {
+  const dmListing = await fetch(`${baseURL}/api/v1/packages`, {
     headers: { authorization: `Bearer ${globalThis.accessTokens.dm}`, "x-device-id": deviceID },
   });
-  const highPackages = (await highListing.json()).packages;
-  assert.equal(highPackages.length, 2);
-  assert.equal(highPackages.find((item) => item.id === holosItem.id).subcategory, "Holos");
+  const dmPackages = (await dmListing.json()).packages;
+  assert.equal(dmPackages.length, 2);
+  assert.equal(dmPackages.find((item) => item.id === holosItem.id).subcategory, "Holos");
 
-  const invalidLowForm = new FormData();
-  invalidLowForm.append("name", "Formato incompatible");
-  invalidLowForm.append("packageCatalog", "low");
-  invalidLowForm.append("subcategory", "Aim");
-  invalidLowForm.append("file", new Blob(["dm-data"]), "demo.dm");
-  const invalidLowUpload = await fetch(`${baseURL}/api/v1/admin/packages`, {
+  const invalidProfileForm = new FormData();
+  invalidProfileForm.append("name", "Perfil inexistente");
+  invalidProfileForm.append("profileId", "not-configured");
+  invalidProfileForm.append("subcategory", "Aim");
+  invalidProfileForm.append("file", new Blob(["dm-data"]), "demo.dm");
+  const invalidProfileUpload = await fetch(`${baseURL}/api/v1/admin/packages`, {
     method: "POST",
     headers: { authorization: `Bearer ${patchManagerToken}` },
-    body: invalidLowForm,
+    body: invalidProfileForm,
   });
-  assert.equal(invalidLowUpload.status, 415);
+  assert.equal(invalidProfileUpload.status, 400);
+
+  const targetList = await fetch(`${baseURL}/api/v1/admin/package-targets`, {
+    headers: { authorization: `Bearer ${patchManagerToken}` },
+  });
+  assert.equal(targetList.status, 200);
+  const targets = await targetList.json();
+  assert.deepEqual(targets.profiles.map((profile) => profile.id).sort(), ["dariel", "dm", "gian"]);
+  assert.equal(JSON.stringify(targets).includes("ownerId"), false);
+
+  const adminPackages = await fetch(`${baseURL}/api/v1/admin/packages?profileId=gian`, {
+    headers: { authorization: `Bearer ${patchManagerToken}` },
+  });
+  assert.equal((await adminPackages.json()).packages.length, 3);
   const crossCatalogList = await fetch(`${baseURL}/api/v1/packages`, {
     headers: { authorization: `Bearer ${globalThis.accessTokens.dm}`, "x-device-id": deviceID },
   });
   assert.equal((await crossCatalogList.json()).packages.length, 2);
 
-  for (const uploadedItem of [item, lowItem, legacyVisualsItem, holosItem]) {
+  for (const uploadedItem of [item, lowItem, legacyVisualsItem, holosItem, { id: legacyID }]) {
     const deleted = await fetch(`${baseURL}/api/v1/admin/packages/${uploadedItem.id}`, {
       method: "DELETE",
       headers: { authorization: `Bearer ${patchManagerToken}` },
     });
     assert.equal(deleted.status, 204);
   }
+});
+
+test("profile GIF uploads replace the previous banner and stay private", async () => {
+  const denied = await fetch(`${baseURL}/api/v1/admin/profiles/dm/banner`, { method: "POST" });
+  assert.equal(denied.status, 401);
+
+  const uploadBanner = async (contents) => {
+    const form = new FormData();
+    form.append("file", new Blob([contents]), "banner.gif");
+    return fetch(`${baseURL}/api/v1/admin/profiles/dm/banner`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${adminToken}` },
+      body: form,
+    });
+  };
+
+  const first = Buffer.concat([Buffer.from("GIF89a"), Buffer.from("first-banner")]);
+  const initialUpload = await uploadBanner(first);
+  assert.equal(initialUpload.status, 201);
+  const visible = await fetch(`${baseURL}/api/v1/packages/banner`, {
+    headers: { authorization: `Bearer ${globalThis.accessTokens.dm}`, "x-device-id": deviceID },
+  });
+  assert.equal(visible.status, 200);
+  assert.equal(visible.headers.get("content-type"), "image/gif");
+  assert.deepEqual(Buffer.from(await visible.arrayBuffer()), first);
+
+  const second = Buffer.concat([Buffer.from("GIF87a"), Buffer.from("replacement-banner")]);
+  const replaced = await uploadBanner(second);
+  assert.equal(replaced.status, 201);
+  const updated = await fetch(`${baseURL}/api/v1/packages/banner`, {
+    headers: { authorization: `Bearer ${globalThis.accessTokens.dm}`, "x-device-id": deviceID },
+  });
+  assert.deepEqual(Buffer.from(await updated.arrayBuffer()), second);
+
+  const otherProfile = await fetch(`${baseURL}/api/v1/packages/banner`, {
+    headers: { authorization: `Bearer ${globalThis.accessTokens.dariel}`, "x-device-id": deviceID },
+  });
+  assert.equal(otherProfile.status, 404);
+
+  const invalid = new FormData();
+  invalid.append("file", new Blob(["not-a-gif"]), "banner.gif");
+  const invalidUpload = await fetch(`${baseURL}/api/v1/admin/profiles/dm/banner`, {
+    method: "POST",
+    headers: { authorization: `Bearer ${adminToken}` },
+    body: invalid,
+  });
+  assert.equal(invalidUpload.status, 415);
 });
 
 test("upload rejects extensions outside the patch formats", async () => {

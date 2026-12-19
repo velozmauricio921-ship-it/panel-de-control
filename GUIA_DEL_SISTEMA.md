@@ -55,16 +55,18 @@ Tras el despliegue, comprueba en `/admin` que los perfiles aparezcan y que una v
 
 ## Administrar perfiles
 
-Abre `https://<dominio-railway>/admin` y escribe un token de acceso. Usa `ADMIN_UPLOAD_TOKEN` para administrar todo. Para que otra persona solo gestione patches, crea un `PATCH_MANAGER_TOKEN` distinto, de al menos 24 caracteres, y comparte unicamente ese valor. Con ese token el panel oculta **Perfiles de KeyAuth**, y la API deniega sus rutas aunque se intenten llamar manualmente. El token de paquetes permite listar, subir y eliminar archivos. Nunca compartas `ADMIN_UPLOAD_TOKEN` ni secretos de KeyAuth.
+Abre `https://<dominio-railway>/admin` y escribe un token de acceso. Usa `ADMIN_UPLOAD_TOKEN` para administrar todo. Para que otra persona solo gestione patches, crea un `PATCH_MANAGER_TOKEN` distinto, de al menos 24 caracteres, y comparte unicamente ese valor. Con ese token el panel oculta **Perfiles de KeyAuth** y la API deniega sus rutas de administración. El token de paquetes permite consultar la lista limitada de IDs, subir y eliminar paquetes, pero no ver credenciales ni cambiar GIF. Nunca compartas `ADMIN_UPLOAD_TOKEN` ni secretos de KeyAuth.
 
-En **Perfiles de KeyAuth**, crea estos perfiles: DM (`dm`) y Dariel (`dariel`) para **version alta**; GIAN (`gian`), GUSZ (`gusz`) y TREM BALA (`trem-bala`) para **version baja**. Para cada app nueva, crea un perfil con ese ID y selecciona su catalogo en el formulario. Los tres proyectos nuevos usan actualmente el mismo App Name y Owner ID que aparece en sus repositorios; introduce el secreto correspondiente directamente en el panel, nunca en el chat.
+En **Perfiles de KeyAuth**, crea un perfil por cada IPA con su ID estable: DM (`dm`), Dariel (`dariel`), GIAN (`gian`), GUSZ (`gusz`) y TREM BALA (`trem-bala`). Para cada app nueva, crea primero su perfil; ese mismo ID se usa en el build y aparecerá como destino al subir paquetes o GIF. Los tres proyectos nuevos usan actualmente el mismo App Name y Owner ID que aparece en sus repositorios; introduce el secreto correspondiente directamente en el panel, nunca en el chat.
+
+La lista muestra **dispositivos activos (5 min)** por perfil: cuenta cada dispositivo que validó una licencia o usó una ruta protegida durante los últimos cinco minutos. Es una cuenta aproximada de dispositivos, no de personas ni una consulta al panel de KeyAuth; se conserva solo en memoria y vuelve a cero al reiniciar el servidor. El panel del propietario actualiza la cifra cada 30 segundos.
 
 - **ID del perfil:** corto y estable, solo letras minusculas, numeros, guion o guion bajo; por ejemplo `dm`, `dariel`, `gian`.
 - **Nombre visible:** etiqueta que aparece en el panel.
 - **App Name:** nombre exacto de la aplicacion en KeyAuth.
 - **Owner ID:** Owner ID de esa aplicacion.
 - **Secret:** secreto de esa aplicacion.
-- **Catalogo de patches:** alta o baja; la API limita el token de esa IPA al catalogo asignado.
+- **Paquetes y GIF:** se asignan por el ID de la IPA, no por una categoría alta/baja.
 
 El ID debe coincidir con el valor que se introduzca al lanzar el build de la IPA. Editar un perfil conserva el secreto anterior si se deja el campo de secreto vacio. La pagina nunca devuelve el secreto guardado. **Pausar** un perfil bloquea nuevas validaciones y rechaza inmediatamente los tokens existentes en las rutas de paquetes, pero conserva todos sus datos cifrados; **Reactivar** restaura el acceso con la configuracion existente. Eliminar un perfil borra sus datos y tambien bloquea validaciones y solicitudes de paquetes.
 
@@ -72,13 +74,17 @@ Los datos se guardan en `auth-profiles.enc` con cifrado AES-256-GCM. Mantener el
 
 ## Catalogos de parches
 
-El panel tiene secciones **Version alta** y **Version baja** y, dentro de cada una, las categorias **Aim**, **Holos** y **Texturas**. Sube cada archivo en su version y categoria correspondiente; el servidor guarda la categoria y solo entrega la version asignada al perfil. La app muestra esas categorias en las pestañas **External** (Aim), **Holos** y **Texturas**. Los paquetes antiguos marcados como `Visuals` se conservan y se muestran como **Texturas**. DM y Dariel usan alta; GIAN, GUSZ y TREM BALA usan baja. Para las apps 3105 de version baja usa `.3105`; el servidor rechaza `.dm` en ese catalogo. El gestor con `PATCH_MANAGER_TOKEN` puede subir y eliminar archivos en ambas versiones y categorias, pero no administrar perfiles.
+En **Paquetes por IPA**, selecciona el ID de destino, la categoría (`Aim`, `Holos` o `Texturas`) y sube un archivo `.dm` o `.3105`. El servidor entrega ese paquete solo a la IPA compilada con el mismo ID. En cada archivo puedes usar **Descargar** para recuperar el original o **Editar clasificación** para moverlo entre Aim, Holos y Texturas sin subirlo otra vez. El gestor con `PATCH_MANAGER_TOKEN` ve la lista segura de IDs y puede descargar, clasificar, subir o eliminar paquetes, pero no ve ni modifica credenciales de perfiles.
 
-- Formatos aceptados: `.dm` y `.3105` en version alta; solo `.3105` en version baja.
+En **GIF por IPA**, selecciona el mismo ID y sube un `.gif` de hasta 20 MB. El archivo nuevo sustituye al anterior de ese perfil. La IPA lo solicita autenticada al abrir/actualizar el catálogo, lo guarda en `Library/Caches` y usa el GIF incluido en la app si el servidor aún no tiene uno o no está disponible. El servidor no puede reescribir una IPA ya instalada; la app muestra el GIF remoto actualizado en la siguiente sincronización.
+
+Los paquetes antiguos sin ID siguen disponibles con las reglas `high/low` guardadas en sus metadatos: `dm` y `dariel` se tratan como high; perfiles configurados low conservan sus paquetes antiguos. Los paquetes nuevos no usan esa clasificación. Los paquetes antiguos marcados como `Visuals` se muestran como **Texturas**.
+- Formatos aceptados para paquetes nuevos: `.dm` y `.3105` para cualquier ID configurado.
+
 - Tamano maximo actual: 512 MB.
 - `Nombre visible` es el nombre que la IPA muestra en **Patches**; el nombre original del archivo queda como dato de referencia.
 - La API calcula SHA-256; la app vuelve a comprobarlo antes de importar.
-- Los paquetes existentes sin categoria se consideran version alta por seguridad. Para que un patch antiguo sea de version baja, vuelve a subirlo desde la seccion **Version baja** y elimina la copia anterior si ya no la necesitas.
+- Los paquetes antiguos sin un ID se mantienen bajo sus reglas high/low anteriores; vuelve a subirlos seleccionando un ID para convertirlos a la asignación nueva.
 - Archivos protegidos siguen pidiendo su contrasena al importarse.
 - La app descarga cada ID de paquete una vez y lo agrega a **Patches**. Descargar/importar no activa el parche: el usuario lo aplica desde la lista.
 - Borrar un paquete del servidor evita futuras descargas, pero no borra las copias ya importadas en los dispositivos. Para quitarlas, usa la lista **Patches** de cada dispositivo; desactivalas primero si estan aplicadas.
@@ -87,13 +93,14 @@ El panel tiene secciones **Version alta** y **Version baja** y, dentro de cada u
 
 En los repositorios GitHub de DM, Dariel, GIAN, GUSZ y TREM BALA, crea una variable de Actions llamada `WQ_AUTH_API_URL` con el dominio base de Railway, por ejemplo `https://mi-servicio.up.railway.app`. No incluyas `/admin` ni una barra final.
 
-Luego ejecuta el workflow manual de cada repositorio y escribe en `auth_profile_id` el ID de su perfil: DM `dm`, Dariel `dariel`, GIAN `gian`, GUSZ `gusz` y TREM BALA `trem-bala`. Crea primero los tres perfiles bajos en el panel.
+Luego ejecuta el workflow manual de cada repositorio y escribe en `auth_profile_id` el ID de su perfil: DM `dm`, Dariel `dariel`, GIAN `gian`, GUSZ `gusz` y TREM BALA `trem-bala`.
 
 Descarga el artefacto `WQFiles-ipa`, instala la IPA nueva y prueba el inicio de sesion con una licencia de ese perfil. Una IPA creada antes de esta integracion conserva su configuracion anterior; hay que reemplazarla por la nueva.
 
 ## Vencimiento, eliminacion y cierre de sesion
 
 El servidor responde `401` cuando KeyAuth rechaza o vence una licencia, o cuando el perfil enviado ya no existe o esta pausado. Tambien rechaza tokens de perfiles eliminados o pausados y bloquea descargas fuera del catalogo asignado. Las apps limpian la sesion y regresan a la pantalla de login ante un `401`.
+El servidor responde `401` cuando KeyAuth rechaza o vence una licencia, o cuando el perfil enviado ya no existe o esta pausado. Tambien rechaza tokens de perfiles eliminados o pausados y bloquea descargas de paquetes o GIF de otro ID. Las apps limpian la sesion y regresan a la pantalla de login ante un `401`.
 
 No hay notificacion push de revocacion. Una app abierta revalida cada dos minutos y al volver a primer plano; por tanto, el cambio visual al login puede tardar hasta dos minutos si la app permanece activa. Al iniciar, una licencia guardada debe validarse con el servidor antes de abrir la app. Una app suspendida comprobara al reactivarse. El servidor deja de aceptar sus tokens en cuanto el perfil se elimina.
 
