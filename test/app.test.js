@@ -477,7 +477,38 @@ test("patch manager can upload and remove supported package files", async () => 
     headers: { authorization: `Bearer ${patchManagerToken}` },
     body: missingImageForm,
   });
-  assert.equal(missingImageUpload.status, 400);
+  assert.equal(missingImageUpload.status, 201);
+  const { package: missingImageItem } = await missingImageUpload.json();
+  assert.equal(missingImageItem.subcategory, "Holos");
+  assert.equal(missingImageItem.imageExtension, undefined);
+  assert.equal(missingImageItem.imageUrl, undefined);
+  const missingImageDownload = await fetch(`${baseURL}/api/v1/packages/${missingImageItem.id}/image`, {
+    headers: { authorization: `Bearer ${globalThis.accessTokens.dm}`, "x-device-id": deviceID },
+  });
+  assert.equal(missingImageDownload.status, 404);
+
+  const optionalTextureForm = new FormData();
+  optionalTextureForm.append("name", "Textura sin foto");
+  optionalTextureForm.append("profileId", "dm");
+  optionalTextureForm.append("subcategory", "Texturas");
+  optionalTextureForm.append("file", new Blob(["texture-no-image"]), "texture-no-image.dm");
+  const optionalTextureUpload = await fetch(`${baseURL}/api/v1/admin/packages`, {
+    method: "POST",
+    headers: { authorization: `Bearer ${patchManagerToken}` },
+    body: optionalTextureForm,
+  });
+  assert.equal(optionalTextureUpload.status, 201);
+  const { package: optionalTextureItem } = await optionalTextureUpload.json();
+  assert.equal(optionalTextureItem.subcategory, "Texturas");
+  assert.equal(optionalTextureItem.imageExtension, undefined);
+
+  const noPhotoCategoryEdit = await fetch(`${baseURL}/api/v1/admin/packages/${missingImageItem.id}`, {
+    method: "PATCH",
+    headers: { authorization: `Bearer ${patchManagerToken}`, "content-type": "application/json" },
+    body: JSON.stringify({ subcategory: "Texturas" }),
+  });
+  assert.equal(noPhotoCategoryEdit.status, 200);
+  assert.equal((await noPhotoCategoryEdit.json()).package.subcategory, "Texturas");
 
   const invalidImageForm = new FormData();
   invalidImageForm.append("name", "Textura con foto inválida");
@@ -519,9 +550,9 @@ test("patch manager can upload and remove supported package files", async () => 
   const crossCatalogList = await fetch(`${baseURL}/api/v1/packages`, {
     headers: { authorization: `Bearer ${globalThis.accessTokens.dm}`, "x-device-id": deviceID },
   });
-  assert.equal((await crossCatalogList.json()).packages.length, 2);
+  assert.equal((await crossCatalogList.json()).packages.length, 4);
 
-  for (const uploadedItem of [item, lowItem, legacyVisualsItem, holosItem, { id: legacyID }]) {
+  for (const uploadedItem of [item, lowItem, legacyVisualsItem, holosItem, missingImageItem, optionalTextureItem, { id: legacyID }]) {
     const deleted = await fetch(`${baseURL}/api/v1/admin/packages/${uploadedItem.id}`, {
       method: "DELETE",
       headers: { authorization: `Bearer ${patchManagerToken}` },

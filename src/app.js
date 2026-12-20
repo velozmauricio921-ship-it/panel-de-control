@@ -544,8 +544,6 @@ export function createApp({
       const metadataPath = path.join(packagesDir, `${request.params.id}.json`);
       const metadata = JSON.parse(await fsp.readFile(metadataPath, "utf8"));
       metadata.subcategory = normalizePatchSubcategory(requestedSubcategory);
-      if (metadata.subcategory !== "Aim" && !PACKAGE_IMAGE_EXTENSIONS.has(metadata.imageExtension))
-        return response.status(400).json({ error: "Sube una imagen para clasificar el paquete como Holos o Texturas." });
       const temporaryPath = `${metadataPath}.${crypto.randomUUID()}.tmp`;
       await fsp.writeFile(temporaryPath, JSON.stringify(metadata), { flag: "wx" });
       await fsp.rename(temporaryPath, metadataPath);
@@ -700,10 +698,6 @@ export function createApp({
     if (!PATCH_SUBCATEGORIES.has(requestedSubcategory) && requestedSubcategory !== "Visuals") {
       await cleanupUploads();
       return response.status(400).json({ error: "Selecciona Aim, Holos o Texturas como subcategoría." });
-    }
-    if (subcategory !== "Aim" && !imageFile) {
-      await cleanupUploads();
-      return response.status(400).json({ error: "Selecciona una imagen para los paquetes Holos o Texturas." });
     }
     if (imageFile && imageFile.size > MAX_PACKAGE_IMAGE_BYTES) {
       await cleanupUploads();

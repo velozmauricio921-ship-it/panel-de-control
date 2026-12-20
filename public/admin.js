@@ -22,10 +22,8 @@ let editingProfileId = null;
 let currentRole = null;
 
 function updatePackageImageRequirement() {
-  const required = packageSubcategory.value === "Holos" || packageSubcategory.value === "Texturas";
-  packageImageField.hidden = !required;
-  packageImage.required = required;
-  if (!required) packageImage.value = "";
+  packageImageField.hidden = false;
+  packageImage.required = false;
 }
 
 function setStatus(message, bad = false) {
