@@ -313,8 +313,12 @@ test("patch manager can upload and remove supported package files", async () => 
 
   const deniedAdminDownload = await fetch(`${baseURL}/api/v1/admin/packages/${item.id}/download`);
   assert.equal(deniedAdminDownload.status, 401);
-  const adminDownload = await fetch(`${baseURL}/api/v1/admin/packages/${item.id}/download`, {
+  const deniedPackageManagerDownload = await fetch(`${baseURL}/api/v1/admin/packages/${item.id}/download`, {
     headers: { authorization: `Bearer ${patchManagerToken}` },
+  });
+  assert.equal(deniedPackageManagerDownload.status, 403);
+  const adminDownload = await fetch(`${baseURL}/api/v1/admin/packages/${item.id}/download`, {
+    headers: { authorization: `Bearer ${adminToken}` },
   });
   assert.equal(adminDownload.status, 200);
   assert.match(adminDownload.headers.get("content-disposition"), /demo\.dm/);

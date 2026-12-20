@@ -519,7 +519,7 @@ export function createApp({
     }
   });
 
-  app.get("/api/v1/admin/packages/:id/download", requirePackageManager, async (request, response, next) => {
+  app.get("/api/v1/admin/packages/:id/download", requireAdmin, async (request, response, next) => {
     if (!PACKAGE_ID_PATTERN.test(request.params.id)) return response.status(404).json({ error: "Archivo no encontrado." });
     try {
       const metadataPath = path.join(packagesDir, `${request.params.id}.json`);

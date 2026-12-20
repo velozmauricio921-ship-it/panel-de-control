@@ -142,7 +142,8 @@ async function loadPackages(profileId) {
       setStatus("Archivo eliminado.");
       await loadPackages(profileId);
     });
-    actions.append(download, editCategory, categoryEditor, remove);
+    if (currentRole === "owner") actions.append(download);
+    actions.append(editCategory, categoryEditor, remove);
     details.append(name, meta);
     row.append(details, actions);
     packageList.append(row);
