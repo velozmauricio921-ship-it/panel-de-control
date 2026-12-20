@@ -168,6 +168,51 @@ export function createApp({
   const encryptionKey = createHash("sha256").update(profileEncryptionKey, "utf8").digest();
   let authProfiles;
   const activeDevices = new Map();
+  const packageUploadStorage = {
+    _handleFile(_request, file, callback) {
+      const maxBytes = file.fieldname === "image" ? MAX_PACKAGE_IMAGE_BYTES : MAX_UPLOAD_BYTES;
+      const filename = crypto.randomUUID();
+      const filePath = path.join(uploadsDir, filename);
+      const output = fs.createWriteStream(filePath, { flags: "wx" });
+      let size = 0;
+      let exceeded = false;
+      let callbackCalled = false;
+      const finish = (error, info) => {
+        if (callbackCalled) return;
+        callbackCalled = true;
+        callback(error, info);
+      };
+
+      file.stream.on("data", (chunk) => {
+        if (exceeded) return;
+        size += chunk.length;
+        if (size > maxBytes) {
+          exceeded = true;
+          file.stream.unpipe(output);
+          output.destroy();
+          file.stream.resume();
+        }
+      });
+      file.stream.on("error", (error) => output.destroy(error));
+      output.once("error", (error) => {
+        fs.rm(filePath, { force: true }, () => finish(error));
+      });
+      output.once("close", () => {
+        if (exceeded) {
+          const error = new multer.MulterError("LIMIT_FILE_SIZE", file.fieldname);
+          error.code = "LIMIT_PACKAGE_IMAGE_SIZE";
+          fs.rm(filePath, { force: true }, () => finish(error));
+        }
+      });
+      output.once("finish", () => {
+        if (!exceeded) finish(null, { destination: uploadsDir, filename, path: filePath, size });
+      });
+      file.stream.pipe(output);
+    },
+    _removeFile(_request, file, callback) {
+      fs.rm(file.path, { force: true }, callback);
+    },
+  };
 
   function recordActiveDevice(profileId, hwid) {
     if (!profileId || !hwid) return;
@@ -226,7 +271,7 @@ export function createApp({
     },
   });
   const uploadPackage = multer({
-    dest: uploadsDir,
+    storage: packageUploadStorage,
     limits: { fileSize: MAX_UPLOAD_BYTES, files: 2 },
     fileFilter: (_request, file, callback) => {
       const extension = path.extname(file.originalname).toLowerCase();
@@ -243,6 +288,18 @@ export function createApp({
         : "Only .dm and .3105 files are accepted"));
     },
   }).fields([{ name: "file", maxCount: 1 }, { name: "image", maxCount: 1 }]);
+
+  const uploadPackageImage = multer({
+    dest: uploadsDir,
+    limits: { fileSize: MAX_PACKAGE_IMAGE_BYTES, files: 1, fields: 2, fieldSize: 128 },
+    fileFilter: (_request, file, callback) => {
+      if (file.fieldname === "image" && PACKAGE_IMAGE_EXTENSIONS.has(path.extname(file.originalname).toLowerCase())) {
+        callback(null, true);
+        return;
+      }
+      callback(new Error("Only .jpg, .jpeg, .png and .webp images are accepted"));
+    },
+  }).single("image");
 
   fs.mkdirSync(packagesDir, { recursive: true });
   fs.mkdirSync(bannersDir, { recursive: true });
@@ -272,6 +329,7 @@ export function createApp({
   app.get("/", (_request, response) => response.redirect(302, "/admin"));
   app.get("/admin", (_request, response) => response.sendFile(path.join(PUBLIC_DIR, "admin.html")));
   app.get("/health", (_request, response) => response.json({ ok: true }));
+  app.use("/api/v1/admin", rateLimit({ windowMs: 60_000, limit: 180, standardHeaders: "draft-7", legacyHeaders: false }));
 
   const validateLimit = rateLimit({ windowMs: 60_000, limit: 240, standardHeaders: "draft-7", legacyHeaders: false });
   app.post("/api/v1/auth/validate", validateLimit, async (request, response) => {
@@ -535,22 +593,74 @@ export function createApp({
     }
   });
 
-  app.patch("/api/v1/admin/packages/:id", requirePackageManager, async (request, response, next) => {
-    if (!PACKAGE_ID_PATTERN.test(request.params.id)) return response.status(404).json({ error: "Archivo no encontrado." });
-    const requestedSubcategory = request.body?.subcategory;
-    if (!PATCH_SUBCATEGORIES.has(requestedSubcategory) && requestedSubcategory !== "Visuals")
-      return response.status(400).json({ error: "Selecciona Aim, Holos o Texturas como clasificación." });
+  app.patch("/api/v1/admin/packages/:id", requirePackageManager, uploadPackageImage, async (request, response, next) => {
     try {
+      if (!PACKAGE_ID_PATTERN.test(request.params.id)) return response.status(404).json({ error: "Archivo no encontrado." });
+      const requestedSubcategory = request.body?.subcategory;
+      const hasSubcategory = requestedSubcategory !== undefined;
+      const removeImage = request.body?.removeImage === "true" || request.body?.removeImage === true;
+      if (hasSubcategory && !PATCH_SUBCATEGORIES.has(requestedSubcategory) && requestedSubcategory !== "Visuals")
+        return response.status(400).json({ error: "Selecciona Aim, Holos o Texturas como clasificación." });
+      if (request.body?.removeImage !== undefined && request.body.removeImage !== "true" && request.body.removeImage !== "false" &&
+          request.body.removeImage !== true && request.body.removeImage !== false)
+        return response.status(400).json({ error: "El valor para quitar la imagen no es válido." });
+      if (request.file && removeImage) return response.status(400).json({ error: "Elige una imagen nueva o quitar la actual, no ambas opciones." });
+      if (!hasSubcategory && !request.file && !removeImage)
+        return response.status(400).json({ error: "Indica una categoría o una acción para la imagen." });
+
       const metadataPath = path.join(packagesDir, `${request.params.id}.json`);
       const metadata = JSON.parse(await fsp.readFile(metadataPath, "utf8"));
-      metadata.subcategory = normalizePatchSubcategory(requestedSubcategory);
-      const temporaryPath = `${metadataPath}.${crypto.randomUUID()}.tmp`;
-      await fsp.writeFile(temporaryPath, JSON.stringify(metadata), { flag: "wx" });
-      await fsp.rename(temporaryPath, metadataPath);
-      return response.json({ package: { id: request.params.id, subcategory: metadata.subcategory } });
+      const oldImageExtension = PACKAGE_IMAGE_EXTENSIONS.has(metadata.imageExtension) ? metadata.imageExtension : null;
+      const newImageExtension = request.file ? await detectPackageImageExtension(request.file.path) : null;
+      if (request.file && !newImageExtension)
+        return response.status(415).json({ error: "La foto debe ser una imagen PNG, JPEG o WebP válida." });
+
+      if (hasSubcategory) metadata.subcategory = normalizePatchSubcategory(requestedSubcategory);
+      if (request.file) metadata.imageExtension = newImageExtension;
+      else if (removeImage) delete metadata.imageExtension;
+
+      const temporaryMetadataPath = `${metadataPath}.${crypto.randomUUID()}.tmp`;
+      const stagedImagePath = request.file
+        ? path.join(packagesDir, `${request.params.id}.${crypto.randomUUID()}.tmp`)
+        : null;
+      const newImagePath = newImageExtension ? path.join(packagesDir, `${request.params.id}${newImageExtension}`) : null;
+      const oldImagePath = oldImageExtension ? path.join(packagesDir, `${request.params.id}${oldImageExtension}`) : null;
+      let backupImagePath = null;
+      let imageInstalled = false;
+      let metadataCommitted = false;
+      try {
+        await fsp.writeFile(temporaryMetadataPath, JSON.stringify(metadata), { flag: "wx" });
+        if (request.file) {
+          await fsp.rename(request.file.path, stagedImagePath);
+          if (oldImagePath && oldImageExtension === newImageExtension && await fsp.access(oldImagePath).then(() => true, () => false)) {
+            backupImagePath = `${oldImagePath}.${crypto.randomUUID()}.bak`;
+            await fsp.rename(oldImagePath, backupImagePath);
+          }
+          await fsp.rename(stagedImagePath, newImagePath);
+          imageInstalled = true;
+        }
+        await fsp.rename(temporaryMetadataPath, metadataPath);
+        metadataCommitted = true;
+        if (oldImagePath && (removeImage || (request.file && oldImageExtension !== newImageExtension)))
+          await fsp.rm(oldImagePath, { force: true });
+        if (backupImagePath) await fsp.rm(backupImagePath, { force: true });
+      } catch (error) {
+        await fsp.rm(temporaryMetadataPath, { force: true }).catch(() => {});
+        if (stagedImagePath) await fsp.rm(stagedImagePath, { force: true }).catch(() => {});
+        if (!metadataCommitted && imageInstalled) await fsp.rm(newImagePath, { force: true }).catch(() => {});
+        if (!metadataCommitted && backupImagePath) await fsp.rename(backupImagePath, oldImagePath).catch(() => {});
+        throw error;
+      }
+      return response.json({ package: {
+        id: request.params.id,
+        subcategory: normalizePatchSubcategory(metadata.subcategory),
+        ...(metadata.imageExtension ? { imageExtension: metadata.imageExtension, imageUrl: `/api/v1/packages/${request.params.id}/image` } : {}),
+      } });
     } catch (error) {
       if (error.code === "ENOENT" || error instanceof SyntaxError) return response.status(404).json({ error: "Archivo no encontrado." });
       next(error);
+    } finally {
+      if (request.file) await fsp.rm(request.file.path, { force: true }).catch(() => {});
     }
   });
 
@@ -767,8 +877,12 @@ export function createApp({
 
   app.use((error, _request, response, _next) => {
     if (error instanceof multer.MulterError) {
-      const status = error.code === "LIMIT_FILE_SIZE" ? 413 : 400;
-      return response.status(status).json({ error: status === 413 ? "El archivo supera el límite de 512 MB." : "No se pudo procesar la subida." });
+      const isFileSizeLimit = error.code === "LIMIT_FILE_SIZE" || error.code === "LIMIT_PACKAGE_IMAGE_SIZE";
+      const status = isFileSizeLimit ? 413 : 400;
+      const message = error.code === "LIMIT_PACKAGE_IMAGE_SIZE" || error.field === "image"
+        ? "La imagen no puede superar los 8 MB."
+        : status === 413 ? "El archivo supera el límite de 512 MB." : "No se pudo procesar la subida.";
+      return response.status(status).json({ error: message });
     }
     if (error.message === "Only .dm and .3105 files are accepted") {
       return response.status(415).json({ error: "Solo se aceptan archivos .dm y .3105." });

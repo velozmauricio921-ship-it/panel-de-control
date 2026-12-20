@@ -365,6 +365,39 @@ test("patch manager can upload and remove supported package files", async () => 
   assert.equal(imageDownload.status, 200);
   assert.equal(imageDownload.headers.get("content-type"), "image/png");
   assert.deepEqual(Buffer.from(await imageDownload.arrayBuffer()), testPngImage);
+  const replacementImageBytes = Buffer.concat([testPngImage, Buffer.from("replacement")]);
+  const replacementImageForm = new FormData();
+  replacementImageForm.append("image", new Blob([replacementImageBytes], { type: "image/png" }), "replacement.png");
+  const imageEdit = await fetch(`${baseURL}/api/v1/admin/packages/${item.id}`, {
+    method: "PATCH",
+    headers: { authorization: `Bearer ${patchManagerToken}` },
+    body: replacementImageForm,
+  });
+  assert.equal(imageEdit.status, 200);
+  assert.equal((await imageEdit.json()).package.subcategory, "Holos");
+  const replacementDownload = await fetch(`${baseURL}/api/v1/packages/${item.id}/image`, {
+    headers: { authorization: `Bearer ${globalThis.accessTokens.dm}`, "x-device-id": deviceID },
+  });
+  assert.deepEqual(Buffer.from(await replacementDownload.arrayBuffer()), replacementImageBytes);
+  const invalidImageEditForm = new FormData();
+  invalidImageEditForm.append("image", new Blob(["not-an-image"]), "fake.png");
+  const invalidImageEdit = await fetch(`${baseURL}/api/v1/admin/packages/${item.id}`, {
+    method: "PATCH",
+    headers: { authorization: `Bearer ${patchManagerToken}` },
+    body: invalidImageEditForm,
+  });
+  assert.equal(invalidImageEdit.status, 415);
+  const removeImageEdit = await fetch(`${baseURL}/api/v1/admin/packages/${item.id}`, {
+    method: "PATCH",
+    headers: { authorization: `Bearer ${patchManagerToken}`, "content-type": "application/json" },
+    body: JSON.stringify({ removeImage: true }),
+  });
+  assert.equal(removeImageEdit.status, 200);
+  assert.equal((await removeImageEdit.json()).package.imageExtension, undefined);
+  const removedImageDownload = await fetch(`${baseURL}/api/v1/packages/${item.id}/image`, {
+    headers: { authorization: `Bearer ${globalThis.accessTokens.dm}`, "x-device-id": deviceID },
+  });
+  assert.equal(removedImageDownload.status, 404);
   const crossProfileImage = await fetch(`${baseURL}/api/v1/packages/${item.id}/image`, {
     headers: { authorization: `Bearer ${globalThis.accessTokens.dariel}`, "x-device-id": deviceID },
   });
@@ -526,6 +559,20 @@ test("patch manager can upload and remove supported package files", async () => 
     body: invalidImageForm,
   });
   assert.equal(invalidImageUpload.status, 415);
+  const oversizedImageForm = new FormData();
+  oversizedImageForm.append("name", "Imagen demasiado grande");
+  oversizedImageForm.append("profileId", "dm");
+  oversizedImageForm.append("subcategory", "Aim");
+  oversizedImageForm.append("file", new Blob(["patch-data"]), "oversized.dm");
+  oversizedImageForm.append("image", new Blob([Buffer.alloc(8 * 1024 * 1024 + 1)]), "oversized.png");
+  const oversizedImageUpload = await fetch(`${baseURL}/api/v1/admin/packages`, {
+    method: "POST",
+    headers: { authorization: `Bearer ${patchManagerToken}` },
+    body: oversizedImageForm,
+  });
+  assert.equal(oversizedImageUpload.status, 413);
+  assert.match((await oversizedImageUpload.json()).error, /8 MB/);
+  assert.deepEqual(await fs.readdir(path.join(dataDir, "uploads")), []);
 
   const invalidProfileForm = new FormData();
   invalidProfileForm.append("name", "Perfil inexistente");

@@ -56,6 +56,10 @@ async function loadPackages(profileId) {
     const editCategory = document.createElement("button");
     const categoryEditor = document.createElement("div");
     const categorySelect = document.createElement("select");
+    const currentImage = document.createElement("span");
+    const imageInput = document.createElement("input");
+    const removeImageLabel = document.createElement("label");
+    const removeImageCheckbox = document.createElement("input");
     const saveCategory = document.createElement("button");
     const cancelCategory = document.createElement("button");
     const remove = document.createElement("button");
@@ -90,7 +94,7 @@ async function loadPackages(profileId) {
     });
     editCategory.type = "button";
     editCategory.className = "quiet";
-    editCategory.textContent = "Editar clasificación";
+    editCategory.textContent = "Editar paquete";
     categoryEditor.className = "package-category-editor";
     categoryEditor.hidden = true;
     categorySelect.setAttribute("aria-label", `Clasificación de ${item.name}`);
@@ -98,6 +102,18 @@ async function loadPackages(profileId) {
       categorySelect.add(new Option(category, category));
     }
     categorySelect.value = item.subcategory || "Aim";
+    currentImage.textContent = item.imageExtension ? `Imagen actual: ${item.imageExtension}` : "Sin imagen asociada.";
+    imageInput.type = "file";
+    imageInput.accept = "image/png,image/jpeg,image/webp";
+    imageInput.setAttribute("aria-label", `Cambiar imagen de ${item.name}`);
+    removeImageCheckbox.type = "checkbox";
+    removeImageCheckbox.name = "removeImage";
+    removeImageLabel.className = "remove-package-image";
+    removeImageLabel.append(removeImageCheckbox, document.createTextNode("Quitar imagen actual"));
+    removeImageCheckbox.addEventListener("change", () => {
+      imageInput.disabled = removeImageCheckbox.checked;
+      if (removeImageCheckbox.checked) imageInput.value = "";
+    });
     saveCategory.type = "button";
     saveCategory.textContent = "Guardar";
     cancelCategory.type = "button";
@@ -105,25 +121,36 @@ async function loadPackages(profileId) {
     cancelCategory.textContent = "Cancelar";
     editCategory.addEventListener("click", () => {
       categorySelect.value = item.subcategory || "Aim";
+      currentImage.textContent = item.imageExtension ? `Imagen actual: ${item.imageExtension}` : "Sin imagen asociada.";
+      imageInput.value = "";
+      imageInput.disabled = false;
+      removeImageCheckbox.checked = false;
       categoryEditor.hidden = false;
       editCategory.hidden = true;
       categorySelect.focus();
     });
     cancelCategory.addEventListener("click", () => {
+      imageInput.value = "";
+      imageInput.disabled = false;
+      removeImageCheckbox.checked = false;
       categoryEditor.hidden = true;
       editCategory.hidden = false;
     });
     saveCategory.addEventListener("click", async () => {
       saveCategory.disabled = true;
       try {
+        const form = new FormData();
+        form.append("subcategory", categorySelect.value);
+        if (imageInput.files[0]) form.append("image", imageInput.files[0]);
+        if (removeImageCheckbox.checked) form.append("removeImage", "true");
         const update = await fetch(`/api/v1/admin/packages/${encodeURIComponent(item.id)}`, {
           method: "PATCH",
-          headers: { ...headers(), "Content-Type": "application/json" },
-          body: JSON.stringify({ subcategory: categorySelect.value }),
+          headers: headers(),
+          body: form,
         });
         const result = await update.json().catch(() => ({}));
         if (!update.ok) throw new Error(result.error || "No se pudo cambiar la clasificación.");
-        setStatus(`${item.name} ahora está clasificado como ${result.package.subcategory}.`);
+        setStatus(`${item.name} actualizado. Clasificación: ${result.package.subcategory}.`);
         await loadPackages(profileId);
       } catch (error) {
         setStatus(error.message, true);
@@ -131,7 +158,7 @@ async function loadPackages(profileId) {
         saveCategory.disabled = false;
       }
     });
-    categoryEditor.append(categorySelect, saveCategory, cancelCategory);
+    categoryEditor.append(currentImage, categorySelect, imageInput, removeImageLabel, saveCategory, cancelCategory);
     remove.type = "button";
     remove.className = "remove";
     remove.textContent = "Eliminar";

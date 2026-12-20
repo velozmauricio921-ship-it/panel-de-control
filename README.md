@@ -45,7 +45,8 @@ On first startup, complete legacy KeyAuth environment triplets can be migrated i
 - `DELETE /api/v1/admin/profiles/:id` removes a KeyAuth profile; requires the admin token.
 - `POST /api/v1/admin/packages` uploads one `.dm` or `.3105` multipart field named `file`; multipart fields `profileId` (an existing IPA ID) and `subcategory` (`Aim`, `Holos` or `Texturas`) are required. An optional `image` field accepts a valid PNG, JPEG or WebP up to 8 MB. Requires either admin token. Optional `name` controls its display name.
 - `GET /api/v1/admin/packages/:id/download` downloads the stored original package; requires either admin token.
-- `PATCH /api/v1/admin/packages/:id` changes its `subcategory` to `Aim`, `Holos` or `Texturas` without re-uploading the file; requires either admin token.
+- `PATCH /api/v1/admin/packages/:id` updates a package without re-uploading its `.dm` or `.3105` file. JSON can change `subcategory`; multipart fields can include `subcategory`, an optional replacement `image` (PNG, JPEG or WebP, up to 8 MB), or `removeImage=true`. Requires either admin token.
+- Admin API routes are limited to 180 requests per minute per client IP.
 - `POST /api/v1/admin/profiles/:id/banner` replaces the main category hero GIF for that IPA ID; multipart field `file` must be a GIF no larger than 20 MB. Requires the full admin token.
 - `POST /api/v1/admin/profiles/:id/card-background` replaces the GIF used behind patch cards; multipart field `file` must be a GIF no larger than 20 MB. Requires the full admin token.
 - `DELETE /api/v1/admin/packages/:id` removes a package; requires either admin token.

@@ -49,9 +49,12 @@ li span { color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
 .profile-actions .quiet { width: auto; padding: 0 12px; font-size: 14px; }
 .package-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 8px; }
 .package-actions .quiet { width: auto; padding: 0 12px; font-size: 14px; }
-.package-category-editor { display: flex; grid-template-columns: minmax(110px, 1fr) auto auto; align-items: center; gap: 6px; }
+.package-category-editor { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; width: min(100%, 560px); }
 .package-category-editor[hidden] { display: none; }
 .package-category-editor select { width: auto; min-width: 118px; min-height: 38px; padding: 6px 8px; }
+.package-category-editor input[type=file] { width: min(100%, 220px); min-height: 38px; padding: 5px; }
+.package-category-editor .remove-package-image { display: flex; align-items: center; gap: 6px; margin: 0; white-space: nowrap; }
+.package-category-editor .remove-package-image input { width: 16px; min-height: 16px; margin: 0; }
 .package-category-editor button { min-height: 38px; padding: 0 10px; white-space: nowrap; }
 .profile-status { color: var(--green); }
 .profile-status.paused { color: var(--red); }
